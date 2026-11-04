@@ -2,8 +2,6 @@
 
 Collection of Windows privilege escalation potato exploits.
 
-## Unified Table
-
 | # | Exploit | Architecture | Windows Versions | Build Method | .NET / PlatformToolset | GitHub |
 |---|---------|--------------|------------------|--------------|----------------------|--------|
 | 1 | RotenPotato | x86/x64 | Windows 7-10 / Server 2008-2019 | C++ (MSVC) - 3 vcxproj files | PlatformToolset v141, WinTarget 8.1 | https://github.com/breenmachine/RottenPotatoNG/ |
