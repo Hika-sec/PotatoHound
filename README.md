@@ -21,3 +21,15 @@ Collection of Windows privilege escalation potato exploits.
 | 15 | GhostPotato | Python (arch-independent) | Windows 7-10 | Python 3 | Python 3.x | https://github.com/Ridter/GhostPotato |
 | 16 | GenericPotato | x86/x64 | Windows 7-11 / Server 2008-2022 | C# (MSBuild) | .NET Framework v4.5, ToolsVersion 15.0 | https://github.com/micahvandeusen/GenericPotato |
 | 17 | CoercedPotato | x64 | Windows 10 / Server 2016+ | C++ (MSVC) | PlatformToolset v143, WinTarget 10.0 | https://github.com/Prepouce/CoercedPotato |
+
+## Building
+
+### Automated (CI/CD)
+The repository includes a GitHub Actions workflow (`.github/workflows/build.yml`) that automatically builds all exploits on `windows-latest` with Visual Studio and MSBuild, packs them into individual `.zip` archives, and makes them available as workflow artifacts or GitHub Releases.
+
+### Manual / Local Build
+On a Windows machine with Visual Studio (C++ and .NET desktop development tools):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+All compiled executables and packages will be located in the `dist/` directory.
