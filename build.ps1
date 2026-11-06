@@ -3,6 +3,7 @@ param (
     [string]$Configuration = "Release"
 )
 
+$PSNativeCommandUseErrorActionPreference = $false
 $ErrorActionPreference = "Continue"
 
 Write-Host "==========================================" -ForegroundColor Cyan
@@ -16,14 +17,15 @@ if (-not (Test-Path $OutDir)) {
 }
 
 # Locate MSBuild
-if (-not (Get-Command "msbuild.exe" -ErrorAction SilentlyContinue)) {
+$msbuild = "msbuild.exe"
+if (-not (Get-Command $msbuild -ErrorAction SilentlyContinue)) {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path $vswhere) {
         $vsPath = & $vswhere -latest -requires Microsoft.Component.MSBuild -property installationPath
         if ($vsPath) {
-            $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
-            if (Test-Path $msbuild) {
-                $env:PATH = "$(Split-Path $msbuild);$env:PATH"
+            $foundMsbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+            if (Test-Path $foundMsbuild) {
+                $msbuild = $foundMsbuild
                 Write-Host "[+] Found MSBuild: $msbuild" -ForegroundColor Green
             }
         }
@@ -53,22 +55,22 @@ function Build-MSBuild {
     param(
         [string]$Path,
         [string]$Platform = "",
-        [string]$ExtraArgs = ""
+        [string[]]$ExtraArgs = @()
     )
     $argsList = @(
-        "`"$Path`"",
+        $Path,
         "/p:Configuration=$Configuration",
         "/m",
         "/v:minimal"
     )
     if ($Platform) {
-        $argsList += "/p:Platform=`"$Platform`""
+        $argsList += "/p:Platform=$Platform"
     }
     if ($ExtraArgs) {
-        $argsList += $ExtraArgs.Split(" ")
+        $argsList += $ExtraArgs
     }
     Write-Host "[*] Building MSBuild: $Path ($Platform)" -ForegroundColor Yellow
-    & msbuild.exe $argsList
+    & $msbuild $argsList
 }
 
 function Copy-Artifacts {
@@ -89,14 +91,16 @@ function Copy-Artifacts {
     }
 }
 
+$commonCppArgs = @("/p:PlatformToolset=v143", "/p:WindowsTargetPlatformVersion=10.0")
+
 # 1. BadPotato
 Write-Host "`n--- [1/17] BadPotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\BadPotato\BadPotato.csproj" "AnyCPU"
+Build-MSBuild "$baseDir\potatos\BadPotato\BadPotato.csproj" "AnyCPU" @("/p:OutputType=Exe", "/p:TargetFrameworkVersion=v4.8")
 Copy-Artifacts "$baseDir\potatos\BadPotato\bin\$Configuration" "BadPotato"
 
 # 2. CoercedPotato
 Write-Host "`n--- [2/17] CoercedPotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\CoercedPotato\CoercedPotato.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\CoercedPotato\CoercedPotato.sln" "x64" $commonCppArgs
 Copy-Artifacts "$baseDir\potatos\CoercedPotato\x64\$Configuration" "CoercedPotato"
 
 # 3. DCOMPotato
@@ -106,6 +110,7 @@ New-Item -ItemType Directory -Path $dcomDest -Force | Out-Null
 if ($csc) {
     & $csc /unsafe /out:"$dcomDest\McpManagementPotato.exe" "$baseDir\potatos\DCOMPotato\McpManagementPotato.cs"
     & $csc /unsafe /out:"$dcomDest\PrinterNotifyPotato.exe" "$baseDir\potatos\DCOMPotato\PrinterNotifyPotato.cs"
+    Write-Host "    -> Built McpManagementPotato.exe & PrinterNotifyPotato.exe" -ForegroundColor Gray
 }
 
 # 4. efspotato
@@ -115,12 +120,13 @@ New-Item -ItemType Directory -Path $efsDest -Force | Out-Null
 if ($csc) {
     & $csc /platform:x64 /nowarn:1691,618 /out:"$efsDest\EfsPotato_x64.exe" "$baseDir\potatos\efspotato\EfsPotato.cs"
     & $csc /platform:x86 /nowarn:1691,618 /out:"$efsDest\EfsPotato_x86.exe" "$baseDir\potatos\efspotato\EfsPotato.cs"
+    Write-Host "    -> Built EfsPotato_x64.exe & EfsPotato_x86.exe" -ForegroundColor Gray
 }
 
 # 5. GenericPotato
 Write-Host "`n--- [5/17] GenericPotato ---" -ForegroundColor Magenta
 if ($hasNuGet) {
-    nuget restore "$baseDir\potatos\GenericPotato\GenericPotato.sln"
+    nuget restore "$baseDir\potatos\GenericPotato\GenericPotato.sln" -PackagesDirectory "$baseDir\potatos\GenericPotato\packages"
 }
 Build-MSBuild "$baseDir\potatos\GenericPotato\GenericPotato.sln" "Any CPU"
 Copy-Artifacts "$baseDir\potatos\GenericPotato\bin\$Configuration" "GenericPotato"
@@ -130,21 +136,22 @@ Write-Host "`n--- [6/17] GhostPotato ---" -ForegroundColor Magenta
 $ghostDest = Join-Path $OutDir "GhostPotato"
 New-Item -ItemType Directory -Path $ghostDest -Force | Out-Null
 Copy-Item "$baseDir\potatos\GhostPotato\*" -Destination $ghostDest -Recurse -Force
+Write-Host "    -> Copied GhostPotato scripts" -ForegroundColor Gray
 
 # 7. GodPotato
 Write-Host "`n--- [7/17] GodPotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\GodPotato\GodPotato.csproj" "AnyCPU"
+Build-MSBuild "$baseDir\potatos\GodPotato\GodPotato.csproj" "AnyCPU" @("/p:OutputType=Exe", "/p:TargetFrameworkVersion=v4.8")
 Copy-Artifacts "$baseDir\potatos\GodPotato\bin\$Configuration" "GodPotato"
 
 # 8. HotPotato
 Write-Host "`n--- [8/17] HotPotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\HotPotato\source\Potato\Potato.sln" "Any CPU"
+Build-MSBuild "$baseDir\potatos\HotPotato\source\Potato\Potato.sln" "Any CPU" @("/p:TargetFrameworkVersion=v4.8")
 Copy-Artifacts "$baseDir\potatos\HotPotato\source\Potato\Potato\bin\$Configuration" "HotPotato"
 
 # 9. JuicyPotatoNG
 Write-Host "`n--- [9/17] JuicyPotatoNG ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\JuicyPotatoNG\JuicyPotatoNG.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
-Build-MSBuild "$baseDir\potatos\JuicyPotatoNG\JuicyPotatoNG.sln" "x86" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\JuicyPotatoNG\JuicyPotatoNG.sln" "x64" $commonCppArgs
+Build-MSBuild "$baseDir\potatos\JuicyPotatoNG\JuicyPotatoNG.sln" "x86" $commonCppArgs
 $jDest = Join-Path $OutDir "JuicyPotatoNG"
 New-Item -ItemType Directory -Path $jDest -Force | Out-Null
 if (Test-Path "$baseDir\potatos\JuicyPotatoNG\x64\$Configuration\JuicyPotatoNG.exe") {
@@ -156,13 +163,13 @@ if (Test-Path "$baseDir\potatos\JuicyPotatoNG\$Configuration\JuicyPotatoNG.exe")
 
 # 10. LocalPotato
 Write-Host "`n--- [10/17] LocalPotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\LocalPotato\LocalPotato.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\LocalPotato\LocalPotato.sln" "x64" $commonCppArgs
 Copy-Artifacts "$baseDir\potatos\LocalPotato\x64\$Configuration" "LocalPotato"
 
 # 11. printspoofer
 Write-Host "`n--- [11/17] printspoofer ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\printspoofer\PrintSpoofer.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
-Build-MSBuild "$baseDir\potatos\printspoofer\PrintSpoofer.sln" "x86" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\printspoofer\PrintSpoofer.sln" "x64" $commonCppArgs
+Build-MSBuild "$baseDir\potatos\printspoofer\PrintSpoofer.sln" "x86" $commonCppArgs
 $pDest = Join-Path $OutDir "PrintSpoofer"
 New-Item -ItemType Directory -Path $pDest -Force | Out-Null
 if (Test-Path "$baseDir\potatos\printspoofer\x64\$Configuration\PrintSpoofer.exe") {
@@ -174,18 +181,18 @@ if (Test-Path "$baseDir\potatos\printspoofer\$Configuration\PrintSpoofer.exe") {
 
 # 12. RemotePotato0
 Write-Host "`n--- [12/17] RemotePotato0 ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\RemotePotato0\RemotePotato0.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\RemotePotato0\RemotePotato0.sln" "x64" $commonCppArgs
 Copy-Artifacts "$baseDir\potatos\RemotePotato0\x64\$Configuration" "RemotePotato0"
 
 # 13. RoguePotato
 Write-Host "`n--- [13/17] RoguePotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\RoguePotato\RoguePotato.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\RoguePotato\RoguePotato.sln" "x64" $commonCppArgs
 Copy-Artifacts "$baseDir\potatos\RoguePotato\x64\$Configuration" "RoguePotato"
 
 # 14. RottenPotatoNG
 Write-Host "`n--- [14/17] RottenPotatoNG ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\RottenPotatoNG\RottenPotatoEXE\MSFRottenPotato.sln" "x64" "/p:WindowsTargetPlatformVersion=10.0"
-Build-MSBuild "$baseDir\potatos\RottenPotatoNG\RottenPotatoEXE\MSFRottenPotato.sln" "x86" "/p:WindowsTargetPlatformVersion=10.0"
+Build-MSBuild "$baseDir\potatos\RottenPotatoNG\RottenPotatoEXE\MSFRottenPotato.sln" "x64" $commonCppArgs
+Build-MSBuild "$baseDir\potatos\RottenPotatoNG\RottenPotatoEXE\MSFRottenPotato.sln" "x86" $commonCppArgs
 $rDest = Join-Path $OutDir "RottenPotatoNG"
 New-Item -ItemType Directory -Path $rDest -Force | Out-Null
 if (Test-Path "$baseDir\potatos\RottenPotatoNG\RottenPotatoEXE\x64\$Configuration\MSFRottenPotato.exe") {
@@ -208,7 +215,7 @@ Copy-Artifacts "$baseDir\potatos\SigmaPotato\bin\$Configuration" "SigmaPotato"
 # 17. SweetPotato
 Write-Host "`n--- [17/17] SweetPotato ---" -ForegroundColor Magenta
 if ($hasNuGet) {
-    nuget restore "$baseDir\potatos\SweetPotato\SweetPotato.sln"
+    nuget restore "$baseDir\potatos\SweetPotato\SweetPotato.sln" -PackagesDirectory "$baseDir\potatos\SweetPotato\packages"
 }
 Build-MSBuild "$baseDir\potatos\SweetPotato\SweetPotato.sln" "Any CPU"
 Copy-Artifacts "$baseDir\potatos\SweetPotato\bin\$Configuration" "SweetPotato"
@@ -235,3 +242,4 @@ Compress-Archive -Path "$OutDir\*" -DestinationPath $allZip -Force
 Write-Host "[+] Created Full Bundle: $allZip" -ForegroundColor Green
 
 Write-Host "`n[✓] All builds completed! Output in: $OutDir" -ForegroundColor Green
+exit 0
