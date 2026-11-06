@@ -128,7 +128,7 @@ Write-Host "`n--- [5/17] GenericPotato ---" -ForegroundColor Magenta
 if ($hasNuGet) {
     nuget restore "$baseDir\potatos\GenericPotato\GenericPotato.sln" -PackagesDirectory "$baseDir\potatos\GenericPotato\packages"
 }
-Build-MSBuild "$baseDir\potatos\GenericPotato\GenericPotato.sln" "Any CPU"
+Build-MSBuild "$baseDir\potatos\GenericPotato\GenericPotato.sln" "Any CPU" @("/p:TargetFrameworkVersion=v4.8")
 Copy-Artifacts "$baseDir\potatos\GenericPotato\bin\$Configuration" "GenericPotato"
 
 # 6. GhostPotato
@@ -204,7 +204,7 @@ if (Test-Path "$baseDir\potatos\RottenPotatoNG\RottenPotatoEXE\$Configuration\MS
 
 # 15. SharpEfsPotato
 Write-Host "`n--- [15/17] SharpEfsPotato ---" -ForegroundColor Magenta
-Build-MSBuild "$baseDir\potatos\SharpEfsPotato\SharpEfsPotato.sln" "Any CPU"
+Build-MSBuild "$baseDir\potatos\SharpEfsPotato\SharpEfsPotato.sln" "Any CPU" @("/p:TargetFrameworkVersion=v4.8")
 Copy-Artifacts "$baseDir\potatos\SharpEfsPotato\SharpEfsPotato\bin\$Configuration" "SharpEfsPotato"
 
 # 16. SigmaPotato
@@ -217,7 +217,7 @@ Write-Host "`n--- [17/17] SweetPotato ---" -ForegroundColor Magenta
 if ($hasNuGet) {
     nuget restore "$baseDir\potatos\SweetPotato\SweetPotato.sln" -PackagesDirectory "$baseDir\potatos\SweetPotato\packages"
 }
-Build-MSBuild "$baseDir\potatos\SweetPotato\SweetPotato.sln" "Any CPU"
+Build-MSBuild "$baseDir\potatos\SweetPotato\SweetPotato.sln" "Any CPU" @("/p:TargetFrameworkVersion=v4.8")
 Copy-Artifacts "$baseDir\potatos\SweetPotato\bin\$Configuration" "SweetPotato"
 
 Write-Host "`n==========================================" -ForegroundColor Cyan
@@ -230,16 +230,28 @@ if (-not (Test-Path $zipDir)) {
 }
 
 Get-ChildItem -Path $OutDir -Directory | Where-Object { $_.Name -ne "zips" } | ForEach-Object {
-    $subName = $_.Name
-    $targetZip = Join-Path $zipDir "$subName.zip"
-    Compress-Archive -Path "$($_.FullName)\*" -DestinationPath $targetZip -Force
-    Write-Host "[+] Created $targetZip" -ForegroundColor Green
+    $files = Get-ChildItem -Path $_.FullName -File -Recurse
+    if ($files.Count -gt 0) {
+        $subName = $_.Name
+        $targetZip = Join-Path $zipDir "$subName.zip"
+        Compress-Archive -Path "$($_.FullName)\*" -DestinationPath $targetZip -Force
+        Write-Host "[+] Created $targetZip ($($files.Count) files)" -ForegroundColor Green
+    } else {
+        Write-Host "[-] Skipping empty folder: $($_.Name)" -ForegroundColor Yellow
+    }
 }
 
-# Full bundle archive
 $allZip = Join-Path $zipDir "potato-exploits-all.zip"
-Compress-Archive -Path "$OutDir\*" -DestinationPath $allZip -Force
-Write-Host "[+] Created Full Bundle: $allZip" -ForegroundColor Green
+$builtZips = Get-ChildItem -Path $zipDir -Filter "*.zip" | Where-Object { $_.Name -ne "potato-exploits-all.zip" }
+if ($builtZips.Count -gt 0) {
+    $validFolders = Get-ChildItem -Path $OutDir -Directory | Where-Object {
+        $_.Name -ne "zips" -and (Get-ChildItem -Path $_.FullName -File -Recurse).Count -gt 0
+    }
+    if ($validFolders.Count -gt 0) {
+        Compress-Archive -Path $validFolders.FullName -DestinationPath $allZip -Force
+        Write-Host "[+] Created Full Bundle: $allZip" -ForegroundColor Green
+    }
+}
 
 Write-Host "`n[✓] All builds completed! Output in: $OutDir" -ForegroundColor Green
 exit 0
