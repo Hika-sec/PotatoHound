@@ -22,6 +22,11 @@ Collection of Windows privilege escalation potato exploits.
 | 16 | GenericPotato | x86/x64 | Windows 7-11 / Server 2008-2022 | C# (MSBuild) | .NET Framework v4.5, ToolsVersion 15.0 | https://github.com/micahvandeusen/GenericPotato |
 | 17 | CoercedPotato | x64 | Windows 10 / Server 2016+ | C++ (MSVC) | PlatformToolset v143, WinTarget 10.0 | https://github.com/Prepouce/CoercedPotato |
 
+## Precompiled Binaries
+
+- **In Repository:** Ready-to-use binaries are organized in the [`bin/`](./bin) directory for each exploit.
+- **Releases:** Download individual packages or the all-in-one bundle (`potato-exploits-all.zip`) from [GitHub Releases](https://github.com/Hika-sec/potato-exploits/releases/tag/latest).
+
 ## Building
 On a Windows machine with Visual Studio (C++ and .NET desktop development tools):
 ```powershell
