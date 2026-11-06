@@ -33,3 +33,7 @@ On a Windows machine with Visual Studio (C++ and .NET desktop development tools)
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 All compiled executables and packages will be located in the `dist/` directory.
+
+## Learning Resources
+- https://hideandsec.sh/books/windows-sNL/page/in-the-potato-family-i-want-them-all/
+- https://jlajara.gitlab.io/Potatoes_Windows_Privesc
