@@ -1430,6 +1430,9 @@ namespace PotatoHound
     {
         static string C(bool color, string code, string s) => color ? "\x1b[" + code + "m" + s + "\x1b[0m" : s;
 
+        // display form only (JSON/exit-code logic keeps the canonical NOT_VULNERABLE)
+        static string Disp(string st) => st == "NOT_VULNERABLE" ? "NOT VULNERABLE" : st;
+
         static string StatusColor(string st)
         {
             switch (st)
@@ -1576,7 +1579,7 @@ namespace PotatoHound
                 L(C(color, "1;36", "[6] VECTOR ASSESSMENT (evidence-based details)"));
                 foreach (var fd in findings)
                 {
-                    L("[" + C(color, StatusColor(fd.Status), fd.Status.PadRight(14)) + "] " + C(color, "1;33", fd.Name) + "   (confidence " + fd.Confidence + "/10)");
+                    L("[" + C(color, StatusColor(fd.Status), Disp(fd.Status).PadRight(14)) + "] " + C(color, "1;33", fd.Name) + "   (confidence " + fd.Confidence + "/10)");
                     L("        Mechanism:   " + fd.Mechanism);
                     foreach (var e in fd.Evidence) L("        * " + e);
                     L("        Tool:        " + fd.Tool);
@@ -1598,7 +1601,7 @@ namespace PotatoHound
                     bool fit = fd.Status == "VULNERABLE" || fd.Status == "LIKELY" || fd.Status == "POSSIBLE";
                     string mark = fit ? C(color, "1;31", "[VULNERABILITY]") : "[-  -]";
                     L("    [" + Trunc(fd.Name, 30) + "] " +
-                      C(color, StatusColor(fd.Status), fd.Status.PadRight(15)) + " " +
+                      C(color, StatusColor(fd.Status), Disp(fd.Status).PadRight(15)) + " " +
                       (fd.Confidence + "/10") + "   " +
                       Trunc(fd.Requirement, 40) + "  " + mark);
                 }
