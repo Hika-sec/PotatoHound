@@ -123,8 +123,8 @@ No Visual Studio, no .NET Framework targeting packs, no NuGet restore of runtime
 [6] MATRIX: vector fitness for THIS context
     [VECTOR                            ] STATUS           CONF   KEY REQUIREMENT
     ----------------------------------   ---------------  ----   ----------------------------------------
-    [PrintSpoofer                  ] POSSIBLE        3/10   Spooler + Imp/Apt                    [FIT]
-    [GodPotato                     ] POSSIBLE        2/10   build 1809..24H2- + Imp + RpcSs      [FIT]
+    [PrintSpoofer                  ] NOT_VULNERABLE  2/10   Spooler + Imp present               [-  -]
+    [GodPotato                     ] NOT_VULNERABLE  5/10   build 9200..26099 + Imp present +~  [-  -]
     ...
     ----------------------------------   ---------------  ----   ----------------------------------------
 ```

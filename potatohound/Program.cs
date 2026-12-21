@@ -1024,22 +1024,24 @@ namespace PotatoHound
                 fd.Evidence.Add("RpcSs: " + (rpc ? "running" : "NOT running"));
                 fd.Evidence.Add("DcomLaunch: " + (dcom ? "running" : "NOT running"));
                 if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool enables it itself");
-                if (sys.BuildNumber >= 9200 && rpc && dcom && impP)
+                // HARD CUTOFF: the 2024 DCOM/OXID fix ships out of box with build 26100 (Win11 24H2)
+                if (sys.BuildNumber >= 26100)
                 {
-                    if (sys.BuildNumber >= 26200)
-                    {
-                        fd.Status = "POSSIBLE"; fd.Confidence = 2;
-                        fd.Evidence.Add("Build >= 26200 (Win11 24H2) - mitigated by 2024 CUs, verify with the latest CU set");
-                    }
-                    else if (sys.BuildNumber >= 22631)
+                    fd.Status = "NOT_VULNERABLE"; fd.Confidence = 8;
+                    fd.Evidence.Add("HARD CUTOFF: build " + sys.BuildNumber + " >= 26100 (Win11 24H2) - patched from this build (2024 DCOM/OXID CUs shipped out of box)");
+                }
+                else if (sys.BuildNumber >= 9200 && rpc && dcom && impP)
+                {
+                    if (sys.BuildNumber >= 22631)
                     {
                         fd.Status = "LIKELY"; fd.Confidence = 6;
-                        fd.Evidence.Add("Build 22631..26100 (Win11 23H2) - mitigated by Apr/May-2024 CUs only if installed, verify hotfix list");
+                        fd.Evidence.Add("Build 22631..26099 (Win11 23H2) - fixed only by Apr/May-2024 CUs, not out of box - verify hotfix list (patched from build 26100)");
                     }
                     else
                     {
-                        fd.Status = "VULNERABLE"; fd.Confidence = 9;
-                        fd.Evidence.Add("Build 9200..22630 - known affected range (Win8 .. Win11 22H2)");
+                        fd.Status = "VULNERABLE"; fd.Confidence = 8;
+                        fd.Evidence.Add("Build 9200..22630 (Win8 .. Win11 22H2) - known affected range (patched from build 26100)");
+                        fd.Evidence.Add("Note: Apr/May-2024 DCOM CUs may fix this build too (backport) - verify hotfix list");
                     }
                 }
                 else if (sys.BuildNumber < 9200) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Build < 9200 (pre-Win8): GodPotato not applicable - try JuicyPotatoNG/RottenPotatoNG"); }
@@ -1116,8 +1118,8 @@ namespace PotatoHound
             if (sel("LocalPotato"))
             {
                 var fd = new Finding { Name = "LocalPotato (CVE-2023-21746)", Mechanism = "NTLM local reflection via Print Notify Service / LSA: force target service to auth us locally with our token", Tool = "decoder-it/LocalPotato", Mitigation = "KB5022282+ or disable NTLM (RestrictSendingNTLMTraffic=2)", ExampleCommand = "LocalPotato.exe -c 854A20FB-2D44-457D-992F-EF13785D2B51 -p cmd.exe" };
-                bool patched = kb(new[] { "KB5022282", "KB5036843" });
-                fd.Evidence.Add("KB5022282: " + (patched ? "INSTALLED (patched)" : "not found"));
+                bool patched = kb(new[] { "KB5022282", "KB5022834", "KB5023696", "KB5023697", "KB5023705", "KB5023706" });
+                fd.Evidence.Add("Jan-2023 fix (KB5022282 or superseding CU): " + (patched ? "INSTALLED (patched)" : "not found"));
                 bool spool = Running(svcs, "Spooler");
                 bool winrm = Running(svcs, "WinRM");
                 fd.Evidence.Add("Spooler (Print Notify target): " + (spool ? "running" : "not running"));
@@ -1127,8 +1129,13 @@ namespace PotatoHound
                 fd.Evidence.Add("NTLM sending " + (ntlmOk ? "allowed" : "BLOCKED (RestrictSendingNTLMTraffic=2 / DisableLocalAuth)"));
                 fd.Evidence.Add("SMB 445 (LanmanServer): " + (smb445 ? "running (SMB reflection path)" : "not running (HTTP/WebDAV path only)"));
                 // no privilege required - elevation comes from SYSTEM's NTLM being reflected
-                if (ntlmOk && (spool || winrm) && !patched) { fd.Status = "VULNERABLE"; fd.Confidence = 8; fd.Evidence.Add("SMB path unpatched (KB5022282 absent)"); }
-                else if (ntlmOk && (spool || winrm)) { fd.Status = "LIKELY"; fd.Confidence = 6; fd.Evidence.Add("SMB path patched, but HTTP/WebDAV variant still works on updated systems"); }
+                if (ntlmOk && (spool || winrm) && patched)
+                {
+                    fd.Status = "NOT_VULNERABLE"; fd.Confidence = 6;
+                    fd.Evidence.Add("HARD CUTOFF: Jan-2023 CU (KB5022282 or superseding) present - SMB reflection patched (fix released for supported builds >= 17763)");
+                    fd.Evidence.Add("Note: HTTP/WebDAV variant reportedly persists on updated systems - manual check if needed");
+                }
+                else if (ntlmOk && (spool || winrm)) { fd.Status = "VULNERABLE"; fd.Confidence = 8; fd.Evidence.Add("SMB path unpatched (Jan-2023 CU absent)" + (sys.BuildNumber >= 17763 ? " - fix available for this build but not installed" : " - fixes were released for supported builds only (incl. Srv2016) - verify manually")); }
                 else if (ntlmOk) { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("No target service (Spooler/WinRM) running"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Local NTLM blocked by policy"); }
                 f.Add(fd);
@@ -1148,13 +1155,21 @@ namespace PotatoHound
                         iface = k != null;
                 }
                 catch { }
-                bool patched = kb(new[] { "KB5022126", "KB5022127", "KB5022128", "KB5022124", "KB5011048", "KB5011039", "KB5011040", "KB5011047" });
+                bool patched = kb(new[] { "KB5022121", "KB5022122", "KB5022123", "KB5022124", "KB5022125", "KB5022126", "KB5022127", "KB5022128", "KB5022129", "KB5022130", "KB5022131", "KB5022132", "KB5022133", "KB5011039", "KB5011040", "KB5011047", "KB5011048", "KB5024048", "KB5024068", "KB5024074", "KB5024075", "KB5024076" });
                 fd.Evidence.Add("Efs service: " + (efs ? "running (efsrpc pipe)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC (use EfsPotato with lsarpc pipe)" : "not running and not a DC"));
                 fd.Evidence.Add("EFSRPC interface DF1941C5 registered: " + iface);
                 fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (patched ? "present (vector killed)" : "not found"));
                 if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
-                if (privP && target && iface && !patched) { fd.Status = efs ? "VULNERABLE" : "LIKELY"; fd.Confidence = efs ? 8 : 7; }
-                else if (privP && target && iface && patched) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 6; fd.Evidence.Add("Feb-2023 CUs installed - EfsRpcOpenFileRaw path fixed"); }
+                if (privP && target && iface && !patched)
+                {
+                    fd.Status = efs ? "VULNERABLE" : "LIKELY"; fd.Confidence = efs ? 8 : 7;
+                    if (sys.BuildNumber < 14393) fd.Evidence.Add("Build < 14393 (Win10 1507/1511, out of support): no EFS fix released for this build - vector stays open");
+                }
+                else if (privP && target && iface && patched)
+                {
+                    fd.Status = "NOT_VULNERABLE"; fd.Confidence = 6;
+                    fd.Evidence.Add("HARD CUTOFF: Jan/Feb-2023 EFS CUs present - EfsRpcOpenFileRaw path patched (fix released for supported builds 14393+, KB5022121-133 / KB5011039-48 + superseding May-2023 CUs)");
+                }
                 else if (target && iface) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = efs || iface || dcLsass ? 2 : 1; }
                 f.Add(fd);
@@ -1180,15 +1195,14 @@ namespace PotatoHound
             // ---------- 9. BadPotato (Spooler + LSA) ----------
             if (sel("BadPotato"))
             {
-                var fd = new Finding { Name = "BadPotato", Mechanism = "Spooler MS-RPWN + LSA RPC: add printer with remote path, force spooler (SYSTEM) to call our service which talks to LSA", Tool = "ryankhan/BadPotato (fork 0x727)", Mitigation = "Patch spooler/LSA, restrict access", ExampleCommand = "BadPotato.exe -p cmd.exe" };
+                var fd = new Finding { Name = "BadPotato", Mechanism = "Spooler MS-RPWN: force spooler (SYSTEM) to connect to our pipe -> OpenThreadToken + DuplicateTokenEx its token -> CreateProcessWithTokenW", Tool = "BeichenDream/BadPotato", Mitigation = "Patch spooler, run spooler as limited account", ExampleCommand = "BadPotato.exe -p cmd.exe" };
                 bool spool = Running(svcs, "Spooler");
-                bool lsa = false;
-                try { lsa = Process.GetProcessesByName("lsass").Length > 0; } catch { }
                 fd.Evidence.Add("Spooler: " + (spool ? "running" : "not running"));
-                fd.Evidence.Add("lsass.exe: " + (lsa ? "running" : "not found"));
-                fd.Evidence.Add("No privilege required - SYSTEM token is captured from the spooler's pipe connection");
-                if (spool && lsa) { fd.Status = "VULNERABLE"; fd.Confidence = 8; }
-                else if (spool) { fd.Status = "LIKELY"; fd.Confidence = 5; }
+                if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool does NOT AdjustTokenPrivileges (needs it enabled)");
+                if (aptP && !apt) fd.Evidence.Add("SeAssignPrimaryTokenPrivilege present but disabled - tool does NOT AdjustTokenPrivileges (needs it enabled)");
+                if (spool && imp && apt) { fd.Status = "VULNERABLE"; fd.Confidence = 8; fd.Evidence.Add("OpenThreadToken(Impersonation) needs SeImpersonate enabled; CreateProcessWithTokenW needs SeAssignPrimaryToken enabled - both in token"); }
+                else if (spool && impP && aptP) { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("Privileges present but not enabled and the tool never enables them - run from a context holding them enabled (e.g. elevated shell)"); }
+                else if (spool) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 3; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
             }
@@ -1235,10 +1249,10 @@ namespace PotatoHound
                 bool dcLsass = sys.IsDC;
                 bool efsMode = efs || dcLsass; // on DCs LSASS hosts EFSRPC
                 bool spool = Running(svcs, "Spooler");
-                bool efsPatched = kb(new[] { "KB5022126", "KB5022127", "KB5022128", "KB5022124", "KB5011048", "KB5011039", "KB5011040", "KB5011047" });
+                bool efsPatched = kb(new[] { "KB5022121", "KB5022122", "KB5022123", "KB5022124", "KB5022125", "KB5022126", "KB5022127", "KB5022128", "KB5022129", "KB5022130", "KB5022131", "KB5022132", "KB5022133", "KB5011039", "KB5011040", "KB5011047", "KB5011048", "KB5024048", "KB5024068", "KB5024074", "KB5024075", "KB5024076" });
                 fd.Evidence.Add("Efs service: " + (efs ? "running (EFSRPC coercion)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC" : "not running"));
                 fd.Evidence.Add("Spooler: " + (spool ? "running (MS-RPWN coercion)" : "not running"));
-                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (efsPatched ? "present - EfsRpcOpenFileRaw path fixed" : "not found"));
+                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (efsPatched ? "present - EFSRPC path patched (fix released for supported builds 14393+, KB5022121-133 / KB5011039-48 + superseding CUs)" : "not found - EFSRPC path open"));
                 // bundled source has no AdjustTokenPrivileges - the privilege must be ENABLED (imp/apt)
                 if (privE && (spool || (efsMode && !efsPatched))) { fd.Status = "LIKELY"; fd.Confidence = 7; }
                 else if (privE && spool) { fd.Status = "LIKELY"; fd.Confidence = 5; fd.Evidence.Add("MS-RPWN only (EFS path patched)"); }
@@ -1259,10 +1273,15 @@ namespace PotatoHound
                 fd.Evidence.Add("DCOM (RpcSs + DcomLaunch): " + (dcom ? "present" : "missing"));
                 fd.Evidence.Add("BITS CLSID registered: " + clsid + " (informational - not a prerequisite)");
                 if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
-                if (sys.BuildNumber >= 9200 && dcom && privP)
+                if (sys.BuildNumber >= 26100)
                 {
-                    if (sys.BuildNumber <= 26100) { fd.Status = "VULNERABLE"; fd.Confidence = 9; }
-                    else { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("Build newer than validated range - verify against latest CUs"); }
+                    fd.Status = "NOT_VULNERABLE"; fd.Confidence = 6;
+                    fd.Evidence.Add("CUTOFF: build " + sys.BuildNumber + " >= 26100 (Win11 24H2) - same 2024 DCOM/OXID fix family as GodPotato shipped out of box; author claims persistence on 24H2, verify manually");
+                }
+                else if (sys.BuildNumber >= 9200 && dcom && privP)
+                {
+                    if (sys.BuildNumber >= 22631) { fd.Status = "LIKELY"; fd.Confidence = 7; fd.Evidence.Add("Build 22631..26099 (Win11 23H2) - 2024 DCOM CUs may have fixed it (same as GodPotato) - verify hotfix list"); }
+                    else { fd.Status = "VULNERABLE"; fd.Confidence = 8; fd.Evidence.Add("Build 9200..22630 - known affected range; Apr/May-2024 DCOM CU backport may apply - verify hotfix list"); }
                 }
                 else if (sys.BuildNumber < 9200) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Build < 9200 (pre-Win8)"); }
                 else if (!dcom) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("DCOM services not running"); }
@@ -1273,15 +1292,16 @@ namespace PotatoHound
             // ---------- 14. HotPotato (legacy, build <= 14393) ----------
             if (sel("HotPotato"))
             {
-                var fd = new Finding { Name = "HotPotato", Mechanism = "Win7..Win10 1607 CRL/WPAD CIFS: SYSTEM validates CRL over WPAD -> our SMB relay -> SYSTEM shell (no privilege needed)", Tool = "seantonnin/HotPotato", Mitigation = "Upgrade Windows (build > 14393)", ExampleCommand = "Potato.exe -u <user> -p <pass> -d <dc>" };
-                bool okBuild = sys.BuildNumber >= 7600 && sys.BuildNumber <= 14393;
-                fd.Evidence.Add("Build " + sys.BuildNumber + " in 7600..14393 range (Win7 .. Win10 1607): " + okBuild);
+                var fd = new Finding { Name = "HotPotato", Mechanism = "Srv2008..Win10 1607 CRL/WPAD CIFS: SYSTEM validates CRL over WPAD -> our SMB relay -> SYSTEM shell (no privilege needed)", Tool = "seantonnin/HotPotato", Mitigation = "Upgrade Windows (build > 14393)", ExampleCommand = "Potato.exe -u <user> -p <pass> -d <dc>" };
+                bool okBuild = sys.BuildNumber >= 6002 && sys.BuildNumber <= 14393;
+                fd.Evidence.Add("Build " + sys.BuildNumber + " in 6002..14393 range (Srv2008 .. Win10 1607): " + okBuild);
                 if (okBuild)
                 {
                     fd.Status = "LIKELY"; fd.Confidence = 5;
                     fd.Evidence.Add("Needs WPAD (no DNS entry or -disable_exhaust false) + UDP 137 NBNS + per-OS trigger (Defender WU / Windows Update / cert-trust-list update); can wait up to 24h");
                 }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Modern build - HotPotato (2015) era only"); }
+                else if (sys.BuildNumber > 14393) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("HARD CUTOFF: build " + sys.BuildNumber + " > 14393 - patched from this build (OS replaced the CRL/WPAD auto-update path)"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Build " + sys.BuildNumber + " < 6002 (XP/2003 era) - outside documented range"); }
                 f.Add(fd);
             }
 
@@ -1296,7 +1316,13 @@ namespace PotatoHound
                 fd.Evidence.Add("DCOM (RpcSs + DcomLaunch): " + (dcom ? "present" : "missing"));
                 fd.Evidence.Add("Suitable CLSID registered: " + clsid);
                 if (sys.BuildNumber > 17134) fd.Evidence.Add("Build > 17134: local OXID resolver unavailable - remote resolver + socat :135 redirector required");
-                if (dcom && clsid) { fd.Status = "LIKELY"; fd.Confidence = 6; fd.Evidence.Add("Needs a privileged user (e.g. DA) logged on in a second session + NTLM relay infra - manual"); }
+                if (sys.BuildNumber >= 26100) fd.Evidence.Add("Build >= 26100 (24H2): 2024 DCOM CUs shipped out of box (same fix family as GodPotato); not documented for this tool - verify manually");
+                if (dcom && clsid)
+                {
+                    fd.Status = sys.BuildNumber >= 26100 ? "POSSIBLE" : "LIKELY";
+                    fd.Confidence = sys.BuildNumber >= 26100 ? 4 : 6;
+                    fd.Evidence.Add("Needs a privileged user (e.g. DA) logged on in a second session + NTLM relay infra - manual");
+                }
                 else if (dcom) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Known CLSIDs not registered - -c accepts per-OS CLSID list"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("DCOM services not running"); }
                 f.Add(fd);
@@ -1310,9 +1336,9 @@ namespace PotatoHound
                 bool svc = svcs.All.Any(x => x.Name == "WinRM");
                 bool bind = !inUse && Collector.CanBindPort(5985);
                 fd.Evidence.Add("Port 5985: " + (inUse ? "IN USE" : "free"));
-                fd.Evidence.Add("WinRM service present: " + svc);
+                fd.Evidence.Add("WinRM service: " + (svc ? (Running(svcs, "WinRM") ? "running (5985 held - stop it first, then take over the port)" : "installed, stopped - working state: bind 5985, WinRM clients dial you") : "not installed"));
                 if (bind) fd.Evidence.Add("Can bind to 5985");
-                if (!inUse && svc && bind) { fd.Status = "POSSIBLE"; fd.Confidence = 5; }
+                if (!inUse && svc && bind) { fd.Status = "POSSIBLE"; fd.Confidence = 5; fd.Evidence.Add("WinRM installed + port free - stop WinRM, bind 5985, clients relay NTLM to your cert"); }
                 else if (!inUse && bind) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
@@ -1327,6 +1353,7 @@ namespace PotatoHound
                 bool present = ra != null;
                 bool raRunning = present && ra.State == "Running";
                 fd.Evidence.Add("RemoteAccess service: " + (present ? ra.State + " (as " + ra.Account + ")" : "not found"));
+                if (present) fd.Evidence.Add("CVE-2020-13374 chiefly affects Win10 1803/1809 / Server 2019 (builds 16299..19045) - no full product fix (won't fix, DACL guidance)");
                 if (raRunning)
                 {
                     bool pipe = false;
@@ -1342,7 +1369,7 @@ namespace PotatoHound
             // ---------- 18. CertPotato (AD CS) ----------
             if (sel("CertPotato"))
             {
-                var fd = new Finding { Name = "CertPotato", Mechanism = "AD CS ESC1/ESC8: CA service account with SeImpersonate + PKINIT -> request cert -> PKINIT to DC", Tool = "mkjacob/AD-Certs", Mitigation = "Fix CA trust / restrict templates", ExampleCommand = "Find-DomainCertifyTemplate -CanRequest -PredefinedTemplate 'Workstation Authentication'" };
+                var fd = new Finding { Name = "CertPotato", Mechanism = "AD CS ESC1 (CA account holds SeImpersonate) / ESC8 (CA account is WriteDA) + PKINIT -> request cert -> PKINIT to DC", Tool = "mkjacob/AD-Certs", Mitigation = "Fix CA trust / restrict templates", ExampleCommand = "Find-DomainCertifyTemplate -CanRequest -PredefinedTemplate 'Workstation Authentication'" };
                 fd.Evidence.Add("Domain member: " + sys.IsDomainMember + (sys.IsDC ? " (this IS the DC)" : ""));
                 if (sys.IsDomainMember) { fd.Status = "INFO"; fd.Confidence = 3; fd.Evidence.Add("Needs AD CS on domain + PKINIT on DC - verify remotely"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Not a domain member"); }
@@ -1374,17 +1401,17 @@ namespace PotatoHound
             foreach (var fd in f)
             {
                 if (fd.Name.StartsWith("PrintSpoofer")) fd.Requirement = R("Spooler + Imp present");
-                else if (fd.Name.StartsWith("GodPotato")) fd.Requirement = R("build 9200+ + Imp present + RpcSs+Dcom");
+                else if (fd.Name.StartsWith("GodPotato")) fd.Requirement = R("build 9200..26099 + Imp present + DCOM");
                 else if (fd.Name.StartsWith("JuicyPotato")) fd.Requirement = R("CLSID(+APPID) + DCOM + Imp/Apt present");
                 else if (fd.Name.StartsWith("RottenPotato")) fd.Requirement = R("BITS CLSID + DCOM + Imp/Apt present");
                 else if (fd.Name.StartsWith("RoguePotato")) fd.Requirement = R("DCOM + APPID CLSID + Imp present");
-                else if (fd.Name.StartsWith("LocalPotato")) fd.Requirement = R("NTLM + target (SMB unpatched / HTTP)");
-                else if (fd.Name.StartsWith("SharpEfsPotato")) fd.Requirement = R("EFS/EFSRPC + Imp/Apt present, unpatched");
+                else if (fd.Name.StartsWith("LocalPotato")) fd.Requirement = R("NTLM + target; SMB patched from 17763+KB");
+                else if (fd.Name.StartsWith("SharpEfsPotato")) fd.Requirement = R("EFS/EFSRPC + Imp/Apt present; patched from 17763+KB");
                 else if (fd.Name.StartsWith("SweetPotato")) fd.Requirement = R("any mode: DCOM-BITS/WinRM/EFS/Spooler + Imp/Apt");
-                else if (fd.Name.StartsWith("BadPotato")) fd.Requirement = R("Spooler + LSA (no priv needed)");
+                else if (fd.Name.StartsWith("BadPotato")) fd.Requirement = R("Spooler + Imp+Apt ENABLED");
                 else if (fd.Name.StartsWith("DCOMPotato")) fd.Requirement = R("CLSID + service running + Imp present");
                 else if (fd.Name.StartsWith("CoercedPotato")) fd.Requirement = R("EFSR/RPWN target + Imp/Apt ENABLED");
-                else if (fd.Name.StartsWith("SigmaPotato")) fd.Requirement = R("build 9200+ + DCOM + Imp/Apt present");
+                else if (fd.Name.StartsWith("SigmaPotato")) fd.Requirement = R("build 9200..26099 + DCOM + Imp/Apt present");
                 else if (fd.Name.StartsWith("HotPotato")) fd.Requirement = R("build 7600..14393 + WPAD/NBNS (no priv)");
                 else if (fd.Name.StartsWith("RemotePotato0")) fd.Requirement = R("DCOM + CLSID + privileged 2nd session");
                 else if (fd.Name.StartsWith("RogueWinRM")) fd.Requirement = R("free port 5985 + WinRM");
