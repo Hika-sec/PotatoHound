@@ -8,8 +8,10 @@
 - Service analysis: status, account, image path, unquoted paths, writable images
 - Finds logged-in users holding `SeImpersonate` / `SeAssignPrimaryToken` (live token scan + default policy) - the contexts from which a potato lands in SYSTEM
 - Each finding: status (`VULNERABLE`/`LIKELY`/`POSSIBLE`/`NOT_VULNERABLE`/`INFO`), confidence 0-10, evidence, tool reference, mitigation
+- Exploitable vectors are tagged **`[VULNERABILITY]`** (bold red) in the matrix and repeated in the closing `>> [+] VULNERABILITY (n ...)` shortlist block — grep for `VULNERABILITY` to collect the shortlist
+- Hard build cutoffs: a vector is cut off the moment the OS ships the fix out of the box (GodPotato/SigmaPotato from build 26100, HotPotato above 14393, RemotePotato0 downgraded from 26100); CU-only fixes (LocalPotato, EFS) are cut only when the CU itself is installed
 - Exit code = number of `VULNERABLE`/`LIKELY` findings (C2 scripting)
-- Privilege semantics are per-exploit (verified against the exploit sources): most potatoes `AdjustTokenPrivileges` themselves, so a privilege **present but disabled** in the token counts as exploitable; `CoercedPotato` requires it **enabled**; `BadPotato` / `LocalPotato` / `HotPotato` / `RemotePotato0` need **no privilege at all**
+- Privilege semantics are per-exploit (verified against the exploit sources): most potatoes `AdjustTokenPrivileges` themselves, so a privilege **present but disabled** in the token counts as exploitable; `BadPotato` / `CoercedPotato` (no `AdjustTokenPrivileges` in the bundled source) require it **enabled**; `LocalPotato` / `HotPotato` / `RemotePotato0` need **no privilege at all**
 
 ### Covered vectors (audited)
 
@@ -20,13 +22,13 @@
 | JuicyPotatoNG / RottenPotatoNG | DCOM LocalActivation on vulnerable CLSIDs |
 | RoguePotato | Rogue OXID resolver on redirected port 135 |
 | LocalPotato (CVE-2023-21746) | NTLM local reflection via Print Notify / LSA |
-| SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcOpenFileRaw` (CVE-2023-21699) |
+| SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcEncryptFileSrv` — bypass of the CVE-2021-36942 `EfsRpcOpenFileRaw` fix |
 | SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
-| BadPotato | Spooler MS-RPWN + LSA RPC |
+| BadPotato | Spooler MS-RPWN + token duplication (`Imp`+`Apt` enabled) |
 | DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
 | CoercedPotato | Coerce SYSTEM into RPCing your listener (MS-EFSR / MS-RPWN) |
 | SigmaPotato | DCOM activation via ORCB hook + OLE32 unmarshal (no CLSID required) |
-| HotPotato | Win10 1507/1607 CRL/WPAD CIFS relay |
+| HotPotato | Srv2008..Win10 1607 CRL/WPAD CIFS relay |
 | RemotePotato0 | Cross-session rogue OXID bridging |
 | GenericPotato | Generic DCOM activation harness |
 | RogueWinRM | Hijack port 5985, crafted certificate |
@@ -35,9 +37,11 @@
 
 ```
 PotatoHound.exe                 full report to console
-PotatoHound.exe --json          print JSON to stdout
+PotatoHound.exe --json --quiet  clean JSON only (C2 parsing)
 PotatoHound.exe --out <path>    save report to path
 PotatoHound.exe --vectors A,B  vector assessment details (only listed vectors)
+PotatoHound.exe --force-color   color even when redirected
+PotatoHound.exe --no-color      plain console
 PotatoHound.exe -v              list all checkable vectors
 PotatoHound.exe -h              help
 ```

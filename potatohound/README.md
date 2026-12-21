@@ -138,6 +138,21 @@ No Visual Studio, no .NET Framework targeting packs, no NuGet restore of runtime
 ```
 Every vector that can plausibly exploit into SYSTEM from the current context is tagged `[VULNERABILITY]` in the matrix (bold red) and repeated in the closing `>> [+] VULNERABILITY (n ...)` block — grep for `VULNERABILITY` to collect the shortlist.
 
+## Patch cutoffs (when a vector is cut off)
+
+| Vector | Cut off when | Result |
+|--------|--------------|--------|
+| GodPotato | build >= 26100 (Win11 24H2: 2024 DCOM/OXID CUs shipped out of box) | NOT_VULNERABLE 8 |
+| SigmaPotato | build >= 26100 (same DCOM fix family; author claims persistence) | NOT_VULNERABLE 6 |
+| HotPotato | build > 14393 (OS replaced the CRL/WPAD path) | NOT_VULNERABLE 1 |
+| RemotePotato0 | build >= 26100 (2024 DCOM CUs, not documented for this tool) | downgraded to POSSIBLE 4 |
+| LocalPotato (SMB) | Jan-2023 CU installed (KB5022282 or superseding) | NOT_VULNERABLE 6 (HTTP/WebDAV variant noted) |
+| SharpEfsPotato / EfsPotato | Jan/Feb-2023 MS-EFSR fix-window CUs installed | NOT_VULNERABLE 6 (EfsRpcEncryptFileSrv bypass noted - verify with PoC) |
+| CoercedPotato (MS-EFSR path) | same MS-EFSR fix-window CUs | EFSR path closed, MS-RPWN (spooler) stays |
+| Everything else | no build-based mitigation known | evaluated without cutoff |
+
+CU-only fixes are cut **only when the CU is actually installed** (hotfix list check) - an unpatched 22H2 still reads VULNERABLE.
+
 ## Notes
 
 - Findings are **potential**, not proven — always verify in a controlled environment.
