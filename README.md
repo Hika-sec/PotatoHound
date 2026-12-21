@@ -9,6 +9,7 @@
 - Finds logged-in users holding `SeImpersonate` / `SeAssignPrimaryToken` (live token scan + default policy) - the contexts from which a potato lands in SYSTEM
 - Each finding: status (`VULNERABLE`/`LIKELY`/`POSSIBLE`/`NOT_VULNERABLE`/`INFO`), confidence 0-10, evidence, tool reference, mitigation
 - Exit code = number of `VULNERABLE`/`LIKELY` findings (C2 scripting)
+- Privilege semantics are per-exploit (verified against the exploit sources): most potatoes `AdjustTokenPrivileges` themselves, so a privilege **present but disabled** in the token counts as exploitable; `CoercedPotato` requires it **enabled**; `BadPotato` / `LocalPotato` / `HotPotato` / `RemotePotato0` need **no privilege at all**
 
 ### Covered vectors (audited)
 
@@ -23,8 +24,8 @@
 | SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
 | BadPotato | Spooler MS-RPWN + LSA RPC |
 | DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
-| CoercedPotato | Coerce SYSTEM into RPCing your listener (EFS/ALPC/RPWN/SRVSVC) |
-| SigmaPotato | DCOM activation + OLE32 unmarshal, CLSID based |
+| CoercedPotato | Coerce SYSTEM into RPCing your listener (MS-EFSR / MS-RPWN) |
+| SigmaPotato | DCOM activation via ORCB hook + OLE32 unmarshal (no CLSID required) |
 | HotPotato | Win10 1507/1607 CRL/WPAD CIFS relay |
 | RemotePotato0 | Cross-session rogue OXID bridging |
 | GenericPotato | Generic DCOM activation harness |

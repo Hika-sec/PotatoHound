@@ -241,7 +241,7 @@ if ($dotnet) {
     }
 } else {
     # precompiled fallback
-    Copy-Item "$baseDir\potatohound\PotatoHound.exe" -Destination "$phDest\PotatoHound.exe" -Force
+    Copy-Item "$baseDir\bin\PotatoHound\PotatoHound.exe" -Destination "$phDest\PotatoHound.exe" -Force
     Write-Host "    -> Using precompiled PotatoHound.exe (no dotnet/msbuild found)" -ForegroundColor Yellow
 }
 

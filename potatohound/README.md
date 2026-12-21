@@ -27,8 +27,8 @@ Re-implementation of `SeImpersonateAuditor.ps1` — checks are built from the ac
 | SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
 | BadPotato | Spooler MS-RPWN + LSA RPC |
 | DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
-| CoercedPotato | Coerce SYSTEM into RPCing your listener (EFS/ALPC/RPWN/SRVSVC) |
-| SigmaPotato | DCOM activation + OLE32 unmarshal, CLSID based |
+| CoercedPotato | Coerce SYSTEM into RPCing your listener (MS-EFSR / MS-RPWN) |
+| SigmaPotato | DCOM activation via ORCB hook + OLE32 unmarshal (no CLSID required) |
 | HotPotato | Win10 1507/1607 CRL/WPAD CIFS relay |
 | RemotePotato0 | Cross-session rogue OXID bridging |
 | GenericPotato | Generic DCOM activation harness |
@@ -37,6 +37,8 @@ Re-implementation of `SeImpersonateAuditor.ps1` — checks are built from the ac
 | CertPotato | AD CS ESC1/ESC8 + PKINIT (domain) |
 
 Each finding carries: status (`VULNERABLE` / `LIKELY` / `POSSIBLE` / `NOT_VULNERABLE` / `INFO`), confidence 0–10, evidence lines, tool reference and mitigation.
+
+**Privilege semantics** (verified against the exploit sources): most potatoes call `AdjustTokenPrivileges` themselves, so a privilege **present in the token but disabled** is treated as exploitable (`POSSIBLE 3` → `VULNERABLE` for e.g. PrintSpoofer). The exception is `CoercedPotato` (bundled ohpe source) — it never enables the privilege itself, so it requires `SeImpersonate`/`SeAssignPrimaryToken` **already enabled**. `BadPotato`, `LocalPotato`, `HotPotato` and `RemotePotato0` need **no privilege at all** in the current token.
 
 ## Usage
 

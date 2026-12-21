@@ -145,6 +145,9 @@ namespace PotatoHound
         public bool IsElevatedFull; public bool IsAppContainer; public int ImpersonationLevel;
         public int TokenType;
         public bool SeImpersonate, SeAssignPrimaryToken, SeDebug, SeCreateToken, SeTcb, SeBackup, SeRestore, SeLoadDriver;
+        // present = privilege is in the token and not removed (disabled OK) -
+        // potato tools call AdjustTokenPrivileges themselves, so presence suffices
+        public bool SeImpersonatePresent, SeAssignPrimaryTokenPresent;
         public string ServiceAccountKind = "";
     }
     internal class Policies
@@ -306,7 +309,7 @@ namespace PotatoHound
                             {
                                 Name = name,
                                 Enabled = (attrs & 0x00000002) != 0,   // SE_PRIVILEGE_ENABLED
-                                Removed = (attrs & 0x00000001) != 0     // SE_PRIVILEGE_REMOVED
+                                Removed = (attrs & 0x00000004) != 0    // SE_PRIVILEGE_REMOVED
                             });
                     }
                 }
@@ -360,8 +363,15 @@ namespace PotatoHound
                 var f = t.Privileges.FirstOrDefault(x => x.Name == p);
                 return f != null && f.Enabled && !f.Removed;
             }
+            bool hasPresent(string p)
+            {
+                var f = t.Privileges.FirstOrDefault(x => x.Name == p);
+                return f != null && !f.Removed; // enabled OR disabled-but-held: tool can AdjustTokenPrivileges
+            }
             t.SeImpersonate = has("SeImpersonatePrivilege");
+            t.SeImpersonatePresent = hasPresent("SeImpersonatePrivilege");
             t.SeAssignPrimaryToken = has("SeAssignPrimaryTokenPrivilege");
+            t.SeAssignPrimaryTokenPresent = hasPresent("SeAssignPrimaryTokenPrivilege");
             t.SeDebug = has("SeDebugPrivilege");
             t.SeCreateToken = has("SeCreateTokenPrivilege");
             t.SeTcb = has("SeTcbPrivilege");
@@ -618,8 +628,9 @@ namespace PotatoHound
                                                 HighPart = (uint)Marshal.ReadInt32(pb, 4 + i * entry + 4)
                                             };
                                             uint attrs = (uint)Marshal.ReadInt32(pb, 4 + i * entry + 8);
-                                            bool en = (attrs & 0x2) != 0 && (attrs & 0x1) == 0;
-                                            if (!en) continue;
+                                            // presence (not removed) is the right test: a potato tool
+                                            // holding the privilege can AdjustTokenPrivileges itself
+                                            if ((attrs & 0x4) != 0) continue;
                                             var sb = new StringBuilder(256); uint sz = 256;
                                             if (!Native.LookupPrivilegeNameW(null, ref luid, sb, ref sz)) continue;
                                             string n = sb.ToString();
@@ -834,7 +845,7 @@ namespace PotatoHound
                     scan.All.Add(si);
                     if (si.Name == "Spooler" || si.Name == "Efs" || si.Name == "RpcSs" || si.Name == "DcomLaunch" ||
                         si.Name == "WinRM" || si.Name == "BITS" || si.Name == "McpManagementService" ||
-                        si.Name == "UmRdpService" || si.Name == "RemoteAccess")
+                        si.Name == "UmRdpService" || si.Name == "RemoteAccess" || si.Name == "LanmanServer")
                         scan.Key[si.Name] = si;
                 }
             }
@@ -970,7 +981,12 @@ namespace PotatoHound
             var f = new List<Finding>();
             bool sel(string n) { return only == null || only.Any(x => x.Equals(n, StringComparison.OrdinalIgnoreCase)); }
             bool kb(string[] ks) { return ks.Any(k => hotfixes.Contains(k)); }
+            // enabled in token (for tools that do NOT call AdjustTokenPrivileges)
             bool imp = tok.SeImpersonate, apt = tok.SeAssignPrimaryToken;
+            // present in token (disabled OK - tool enables it via AdjustTokenPrivileges itself)
+            bool impP = tok.SeImpersonatePresent, aptP = tok.SeAssignPrimaryTokenPresent;
+            bool privP = impP || aptP;
+            bool privE = imp || apt;
 
             // ---------- 1. PrintSpoofer (CVE-2021-34534) ----------
             if (sel("PrintSpoofer"))
@@ -988,12 +1004,13 @@ namespace PotatoHound
                 }
                 bool patched = kb(new[] { "KB5005565", "KB5005573", "KB5005569", "KB5005568", "KB5005566" });
                 if (patched) fd.Evidence.Add("Sep-2021 spooler patches present (mitigates related CVEs; PrintSpoofer vector often persists)");
-                if (spool && (imp || apt))
+                if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool enables it itself (AdjustTokenPrivileges)");
+                if (spool && impP)
                 {
                     fd.Status = pipe ? "VULNERABLE" : "LIKELY";
                     fd.Confidence = pipe ? (patched ? 7 : 9) : (patched ? 5 : 7);
                 }
-                else if (spool) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Missing SeImpersonate/SeAssignPrimaryToken in current token"); }
+                else if (spool) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; fd.Evidence.Add("SeImpersonatePrivilege not in current token (tool requires it; runs from a service/app-pool holding it)"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
             }
@@ -1006,16 +1023,28 @@ namespace PotatoHound
                 fd.Evidence.Add("OS build " + sys.BuildNumber);
                 fd.Evidence.Add("RpcSs: " + (rpc ? "running" : "NOT running"));
                 fd.Evidence.Add("DcomLaunch: " + (dcom ? "running" : "NOT running"));
-                bool patchedBuild = sys.BuildNumber >= 26100;
-                if (sys.BuildNumber >= 17763 && rpc && dcom && imp)
+                if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool enables it itself");
+                if (sys.BuildNumber >= 9200 && rpc && dcom && impP)
                 {
-                    fd.Status = patchedBuild ? "POSSIBLE" : "VULNERABLE";
-                    fd.Confidence = patchedBuild ? 5 : 9;
-                    if (patchedBuild) fd.Evidence.Add("Build >= 26100 (Win11 24H2) - GodPotato mitigated by 2024 cumulative updates");
-                    else fd.Evidence.Add("Build 17763..26100 - known affected range");
+                    if (sys.BuildNumber >= 26200)
+                    {
+                        fd.Status = "POSSIBLE"; fd.Confidence = 2;
+                        fd.Evidence.Add("Build >= 26200 (Win11 24H2) - mitigated by 2024 CUs, verify with the latest CU set");
+                    }
+                    else if (sys.BuildNumber >= 22631)
+                    {
+                        fd.Status = "LIKELY"; fd.Confidence = 6;
+                        fd.Evidence.Add("Build 22631..26100 (Win11 23H2) - mitigated by Apr/May-2024 CUs only if installed, verify hotfix list");
+                    }
+                    else
+                    {
+                        fd.Status = "VULNERABLE"; fd.Confidence = 9;
+                        fd.Evidence.Add("Build 9200..22630 - known affected range (Win8 .. Win11 22H2)");
+                    }
                 }
-                else if (sys.BuildNumber < 17763) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Build < 17763 (pre-Win10 1809): GodPotato not applicable - try JuicyPotatoNG/RottenPotatoNG"); }
-                else { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("Prerequisites incomplete (services or SeImpersonate missing)"); }
+                else if (sys.BuildNumber < 9200) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Build < 9200 (pre-Win8): GodPotato not applicable - try JuicyPotatoNG/RottenPotatoNG"); }
+                else if (!rpc || !dcom) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; fd.Evidence.Add("DCOM services not running (RpcSs and DcomLaunch both required)"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 5; fd.Evidence.Add("SeImpersonatePrivilege not in current token (tool requires it)"); }
                 f.Add(fd);
             }
 
@@ -1031,17 +1060,18 @@ namespace PotatoHound
                 };
                 var found = clsids.Where(Collector.ClsidRegistered).ToList();
                 foreach (var c in found) fd.Evidence.Add("CLSID registered: " + c);
-                if (found.Count == 0) fd.Evidence.Add("No known vulnerable CLSIDs registered");
-                bool dcom = Running(svcs, "RpcSs") || Running(svcs, "DcomLaunch");
-                fd.Evidence.Add("DCOM infrastructure (RpcSs/DcomLaunch): " + (dcom ? "present" : "MISSING"));
-                if (found.Count > 0 && dcom && (imp || apt))
+                if (found.Count == 0) fd.Evidence.Add("No known vulnerable CLSIDs from the default list registered (tool -b brute-forces any CLSID with APPID)");
+                bool dcom = Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch");
+                fd.Evidence.Add("DCOM infrastructure (RpcSs + DcomLaunch): " + (dcom ? "present" : "MISSING"));
+                if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
+                if (found.Count > 0 && dcom && privP)
                 {
                     fd.Status = sys.BuildNumber < 17763 ? "VULNERABLE" : "LIKELY";
-                    fd.Confidence = sys.BuildNumber < 17763 ? 8 : 6;
-                    if (sys.BuildNumber >= 17763) fd.Evidence.Add("Build >= 1809: classic CLSIDs restricted on modern builds - NG with a proper CLSID still works, test individually");
+                    fd.Confidence = sys.BuildNumber < 17763 ? 8 : 7;
+                    if (sys.BuildNumber >= 17763) fd.Evidence.Add("Build >= 1809: default Print Notify CLSID restricted by Feb-2022 CU - pick a working CLSID or test -b brute force");
                 }
                 else if (found.Count > 0) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Missing privileges or DCOM services"); }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; }
+                else { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("No default CLSIDs - brute-force mode (-b) may still find an APPID CLSID"); }
                 f.Add(fd);
             }
 
@@ -1050,13 +1080,15 @@ namespace PotatoHound
             {
                 var fd = new Finding { Name = "RottenPotatoNG", Mechanism = "IStorage coercion + DCOM activation (BITS CLSID): local COM server unmarshals our IStorage -> command in SYSTEM context", Tool = "ohpe/RottenPotatoNG", Mitigation = "Patch DCOM activation, restrict service rights", ExampleCommand = "MSFRottenPotato_x64.exe -c 4991D34B-80A1-4291-83B6-3328366B9097 -p cmd.exe" };
                 bool bits = Running(svcs, "BITS");
-                bool dcom = Running(svcs, "RpcSs") || Running(svcs, "DcomLaunch");
+                bool dcom = Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch");
                 bool clsid = Collector.ClsidRegistered("4991D34B-80A1-4291-83B6-3328366B9097");
                 fd.Evidence.Add("BITS service: " + (bits ? "running" : "not running"));
                 fd.Evidence.Add("BITS CLSID registered: " + clsid);
-                fd.Evidence.Add("DCOM: " + (dcom ? "present" : "missing"));
-                if (clsid && dcom && imp) { fd.Status = bits ? "LIKELY" : "POSSIBLE"; fd.Confidence = bits ? 7 : 5; }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; fd.Evidence.Add("Core prerequisites not met"); }
+                fd.Evidence.Add("DCOM (RpcSs + DcomLaunch): " + (dcom ? "present" : "missing"));
+                if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
+                if (clsid && dcom && privP) { fd.Status = bits ? "VULNERABLE" : "POSSIBLE"; fd.Confidence = bits ? 9 : 4; if (!bits) fd.Evidence.Add("BITS stopped - start BITS or run SweetPotato -e DCOM with another CLSID"); }
+                else if (clsid) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = privP ? 4 : 5; fd.Evidence.Add(privP ? "DCOM services (RpcSs+DcomLaunch) not running" : "SeImpersonate/SeAssignPrimaryToken not in current token"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; fd.Evidence.Add("Core prerequisites not met (BITS CLSID / DCOM / privilege)"); }
                 f.Add(fd);
             }
 
@@ -1064,13 +1096,19 @@ namespace PotatoHound
             if (sel("RoguePotato"))
             {
                 var fd = new Finding { Name = "RoguePotato", Mechanism = "Rogue OXID resolver: intercept DCOM OXID exchange on redirected port 135, unmarshal OLE32 object in SYSTEM", Tool = "decoderit/RoguePotato", Mitigation = "Restrict DCOM/ports, patch DCOM activation", ExampleCommand = "RoguePotato.exe -r <attacker_ip> -e cmd.exe -l 9999" };
-                bool dcom = Running(svcs, "RpcSs") || Running(svcs, "DcomLaunch");
+                bool dcom = Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch");
                 bool clsid = Collector.ClsidRegistered("4991D34B-80A1-4291-83B6-3328366B9097")
                           || Collector.ClsidRegistered("6D8FF8E1-730D-11D4-BF42-00B0D0118B56");
-                fd.Evidence.Add("DCOM: " + (dcom ? "present" : "missing"));
-                fd.Evidence.Add("Suitable CLSID: " + clsid);
-                if (dcom && clsid && imp) { fd.Status = "POSSIBLE"; fd.Confidence = 6; fd.Evidence.Add("Requires external redirector (socat / RogueOxidResolver on attacker host)"); }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; }
+                fd.Evidence.Add("DCOM (RpcSs + DcomLaunch): " + (dcom ? "present" : "missing"));
+                fd.Evidence.Add("Suitable APPID CLSID: " + clsid + " (tool -c accepts any APPID CLSID; its service need not be running)");
+                if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool enables it itself");
+                if (dcom && clsid && impP)
+                {
+                    fd.Status = "LIKELY"; fd.Confidence = 8;
+                    fd.Evidence.Add("Local OXID resolver mode available in-process; remote mode needs socat/forwarder on 135");
+                }
+                else if (!impP) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 5; fd.Evidence.Add("SeImpersonatePrivilege not in current token (tool requires it)"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 3; fd.Evidence.Add("DCOM services or APPID CLSID missing"); }
                 f.Add(fd);
             }
 
@@ -1084,11 +1122,15 @@ namespace PotatoHound
                 bool winrm = Running(svcs, "WinRM");
                 fd.Evidence.Add("Spooler (Print Notify target): " + (spool ? "running" : "not running"));
                 fd.Evidence.Add("WinRM (alt target): " + (winrm ? "running" : "not running"));
-                bool ntlmOk = pol.RestrictSendingNTLM != 2;
-                fd.Evidence.Add("NTLM sending " + (ntlmOk ? "allowed" : "BLOCKED (RestrictSendingNTLMTraffic=2)"));
-                if (!patched && ntlmOk && (spool || winrm) && imp) { fd.Status = "VULNERABLE"; fd.Confidence = 8; }
-                else if (!patched && ntlmOk && imp) { fd.Status = "POSSIBLE"; fd.Confidence = 4; }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = patched ? 1 : 3; }
+                bool ntlmOk = pol.RestrictSendingNTLM != 2 && pol.DisableLocalAuthNTLM != 1;
+                bool smb445 = Running(svcs, "LanmanServer");
+                fd.Evidence.Add("NTLM sending " + (ntlmOk ? "allowed" : "BLOCKED (RestrictSendingNTLMTraffic=2 / DisableLocalAuth)"));
+                fd.Evidence.Add("SMB 445 (LanmanServer): " + (smb445 ? "running (SMB reflection path)" : "not running (HTTP/WebDAV path only)"));
+                // no privilege required - elevation comes from SYSTEM's NTLM being reflected
+                if (ntlmOk && (spool || winrm) && !patched) { fd.Status = "VULNERABLE"; fd.Confidence = 8; fd.Evidence.Add("SMB path unpatched (KB5022282 absent)"); }
+                else if (ntlmOk && (spool || winrm)) { fd.Status = "LIKELY"; fd.Confidence = 6; fd.Evidence.Add("SMB path patched, but HTTP/WebDAV variant still works on updated systems"); }
+                else if (ntlmOk) { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("No target service (Spooler/WinRM) running"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Local NTLM blocked by policy"); }
                 f.Add(fd);
             }
 
@@ -1097,6 +1139,8 @@ namespace PotatoHound
             {
                 var fd = new Finding { Name = "SharpEfsPotato / EfsPotato", Mechanism = "EFS RPC EfsRpcOpenFileRaw with crafted IStream storage trigger -> SYSTEM unmarshal (CVE-2023-21699)", Tool = "bugch3ck/SharpEfsPotato, zcgonvh/EfsPotato", Mitigation = "Feb-2023 CUs (KB5022126/KB5011048 etc.) or disable EFS", ExampleCommand = "SharpEfsPotato.exe -cmd \"cmd /c whoami\"" };
                 bool efs = Running(svcs, "Efs");
+                bool dcLsass = sys.IsDC; // on DCs LSASS hosts EFSRPC (lsarpc pipe), Efs service usually stopped
+                bool target = efs || dcLsass;
                 bool iface = false;
                 try
                 {
@@ -1105,13 +1149,14 @@ namespace PotatoHound
                 }
                 catch { }
                 bool patched = kb(new[] { "KB5022126", "KB5022127", "KB5022128", "KB5022124", "KB5011048", "KB5011039", "KB5011040", "KB5011047" });
-                fd.Evidence.Add("Efs service: " + (efs ? "running" : "not running (LSASS can still host EFSRPC on DCs)"));
+                fd.Evidence.Add("Efs service: " + (efs ? "running (efsrpc pipe)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC (use EfsPotato with lsarpc pipe)" : "not running and not a DC"));
                 fd.Evidence.Add("EFSRPC interface DF1941C5 registered: " + iface);
-                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (patched ? "present" : "not found"));
-                if (efs && iface && imp && !patched) { fd.Status = "VULNERABLE"; fd.Confidence = 8; }
-                else if (efs && iface && imp) { fd.Status = "LIKELY"; fd.Confidence = 6; }
-                else if (efs || iface) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
+                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (patched ? "present (vector killed)" : "not found"));
+                if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
+                if (privP && target && iface && !patched) { fd.Status = efs ? "VULNERABLE" : "LIKELY"; fd.Confidence = efs ? 8 : 7; }
+                else if (privP && target && iface && patched) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 6; fd.Evidence.Add("Feb-2023 CUs installed - EfsRpcOpenFileRaw path fixed"); }
+                else if (target && iface) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = efs || iface || dcLsass ? 2 : 1; }
                 f.Add(fd);
             }
 
@@ -1120,14 +1165,15 @@ namespace PotatoHound
             {
                 var fd = new Finding { Name = "SweetPotato", Mechanism = "Swiss-army potato: DCOM (BITS CLSID) | WinRM | EfsRpc | PrintSpoofer modes", Tool = "_EthicalChaos_/SweetPotato", Mitigation = "Same as respective modes", ExampleCommand = "SweetPotato.exe -e EfsRpc" };
                 var modes = new List<string>();
-                if (Collector.ClsidRegistered("4991D34B-80A1-4291-83B6-3328366B9097") && (Running(svcs, "RpcSs") || Running(svcs, "DcomLaunch"))) modes.Add("DCOM (BITS)");
+                if (Collector.ClsidRegistered("4991D34B-80A1-4291-83B6-3328366B9097") && Running(svcs, "BITS") && Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch")) modes.Add("DCOM (BITS)");
                 if (Running(svcs, "WinRM") || Collector.PortListening(5985)) modes.Add("WinRM");
                 if (Running(svcs, "Efs")) modes.Add("EfsRpc");
                 if (Running(svcs, "Spooler")) modes.Add("PrintSpoofer");
                 foreach (var m in modes) fd.Evidence.Add("Mode available: " + m);
-                if (imp && modes.Count > 0) { fd.Status = modes.Count >= 2 ? "VULNERABLE" : "LIKELY"; fd.Confidence = Math.Min(9, 5 + modes.Count); }
-                else if (modes.Count > 0) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Missing SeImpersonate"); }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("No working mode (no DCOM/WinRM/EFS/Spooler)"); }
+                if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
+                if (privP && modes.Count > 0) { fd.Status = modes.Count >= 2 ? "VULNERABLE" : "LIKELY"; fd.Confidence = modes.Count >= 2 ? 8 : 6; }
+                else if (modes.Count > 0) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("No working mode (no DCOM-BITS/WinRM/EFS/Spooler)"); }
                 f.Add(fd);
             }
 
@@ -1140,8 +1186,9 @@ namespace PotatoHound
                 try { lsa = Process.GetProcessesByName("lsass").Length > 0; } catch { }
                 fd.Evidence.Add("Spooler: " + (spool ? "running" : "not running"));
                 fd.Evidence.Add("lsass.exe: " + (lsa ? "running" : "not found"));
-                if (spool && lsa && imp) { fd.Status = "LIKELY"; fd.Confidence = 7; }
-                else if (spool) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
+                fd.Evidence.Add("No privilege required - SYSTEM token is captured from the spooler's pipe connection");
+                if (spool && lsa) { fd.Status = "VULNERABLE"; fd.Confidence = 8; }
+                else if (spool) { fd.Status = "LIKELY"; fd.Confidence = 5; }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
             }
@@ -1154,8 +1201,11 @@ namespace PotatoHound
                 bool clsid = Collector.ClsidRegistered("854A20FB-2D44-457D-992F-EF13785D2B51");
                 fd.Evidence.Add("Spooler: " + (spool ? "running" : "not running"));
                 fd.Evidence.Add("Print Notify CLSID {854A20FB}: " + (clsid ? "registered" : "not registered"));
-                if (spool && clsid && (imp || apt)) { fd.Status = "VULNERABLE"; fd.Confidence = 8; }
-                else if (spool || clsid) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
+                if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool enables it itself");
+                if (spool && clsid && impP) { fd.Status = "VULNERABLE"; fd.Confidence = 9; }
+                else if (spool && clsid && apt && !impP) { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("Only SeAssignPrimaryToken held - this tool hard-requires SeImpersonate; try DCOMPotato McpManagement / JuicyPotatoNG"); }
+                else if (spool && clsid) { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("SeImpersonatePrivilege not in current token"); }
+                else if (spool || clsid) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
             }
@@ -1164,54 +1214,73 @@ namespace PotatoHound
             if (sel("DCOMPotato-McpManagement"))
             {
                 var fd = new Finding { Name = "DCOMPotato (McpManagement)", Mechanism = "McpManagementService CLSID {A9819296...} DCOM activation -> OLE unmarshal in SYSTEM", Tool = "h3xvortex/DCOMPotato", Mitigation = "Remove McpManagementService / patch", ExampleCommand = "McpManagementPotato.exe -c cmd.exe" };
-                bool svc = svcs.All.Any(x => x.Name == "McpManagementService");
+                bool svcRunning = Running(svcs, "McpManagementService");
+                bool svcInstalled = svcs.All.Any(x => x.Name == "McpManagementService");
                 bool clsid = Collector.ClsidRegistered("A9819296-E5B3-4E67-8226-5E72CE9E1FB7");
-                fd.Evidence.Add("McpManagementService installed: " + svc);
+                fd.Evidence.Add("McpManagementService: " + (svcRunning ? "running (Server 2016+)" : svcInstalled ? "installed but STOPPED - start it for DCOM activation" : "not installed"));
                 fd.Evidence.Add("CLSID {A9819296}: " + (clsid ? "registered" : "not registered"));
-                if (svc && clsid && imp) { fd.Status = "LIKELY"; fd.Confidence = 7; }
-                else if (svc || clsid) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Component not present on this machine"); }
+                if (impP && !imp) fd.Evidence.Add("SeImpersonatePrivilege present but disabled - tool enables it itself");
+                if (svcRunning && clsid && impP) { fd.Status = "VULNERABLE"; fd.Confidence = 8; }
+                else if (svcInstalled && !svcRunning && clsid && impP) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
+                else if ((svcRunning || svcInstalled) && impP) { fd.Status = "POSSIBLE"; fd.Confidence = 3; }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Component or privilege not present"); }
                 f.Add(fd);
             }
 
             // ---------- 12. CoercedPotato ----------
             if (sel("CoercedPotato"))
             {
-                var fd = new Finding { Name = "CoercedPotato", Mechanism = "Coerce SYSTEM to RPC to our listener: MS-EFSR / ALPC / MS-RPWN / MS-SRVSVC (works even without SeImpersonate on DCs)", Tool = "ohpe/CoercedPotato", Mitigation = "Patch EFS/ALPC, restrict NTLM", ExampleCommand = "CoercedPotato.exe -e \"cmd /c whoami\" -s 1 -l 139" };
+                var fd = new Finding { Name = "CoercedPotato", Mechanism = "Coerce SYSTEM to RPC to our listener: MS-EFSR (efsrpc/lsarpc) or MS-RPWN (spoolss) - bundled source", Tool = "ohpe/CoercedPotato", Mitigation = "Jan/Feb-2023 EFS CUs, spooler CUs, restrict NTLM", ExampleCommand = "CoercedPotato.exe -c \"cmd /c whoami\" -i ms-efsr" };
                 bool efs = Running(svcs, "Efs");
+                bool dcLsass = sys.IsDC;
+                bool efsMode = efs || dcLsass; // on DCs LSASS hosts EFSRPC
                 bool spool = Running(svcs, "Spooler");
-                fd.Evidence.Add("Efs service: " + (efs ? "running (EFSRPC coercion)" : "not running"));
+                bool efsPatched = kb(new[] { "KB5022126", "KB5022127", "KB5022128", "KB5022124", "KB5011048", "KB5011039", "KB5011040", "KB5011047" });
+                fd.Evidence.Add("Efs service: " + (efs ? "running (EFSRPC coercion)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC" : "not running"));
                 fd.Evidence.Add("Spooler: " + (spool ? "running (MS-RPWN coercion)" : "not running"));
-                fd.Evidence.Add("ALPC coercion (MS-PAR): available on all modern builds");
-                if (imp && (efs || spool)) { fd.Status = "LIKELY"; fd.Confidence = 7; }
-                else if (imp) { fd.Status = "POSSIBLE"; fd.Confidence = 5; fd.Evidence.Add("ALPC only: best with relay to DC"); }
-                else { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("Without SeImpersonate - only useful via relay to DC"); }
+                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (efsPatched ? "present - EfsRpcOpenFileRaw path fixed" : "not found"));
+                // bundled source has no AdjustTokenPrivileges - the privilege must be ENABLED (imp/apt)
+                if (privE && (spool || (efsMode && !efsPatched))) { fd.Status = "LIKELY"; fd.Confidence = 7; }
+                else if (privE && spool) { fd.Status = "LIKELY"; fd.Confidence = 5; fd.Evidence.Add("MS-RPWN only (EFS path patched)"); }
+                else if (privE && efsMode) { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("EfsRpcOpenFileRaw patched; remaining EFSR functions marked not-working in source"); }
+                else if (privE) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; fd.Evidence.Add("No coercion target (Efs/LSA-DC/Spooler) available"); }
+                else if (efsMode || spool) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Privilege not enabled in this token - works when run from a service holding it enabled"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
             }
 
             // ---------- 13. SigmaPotato ----------
             if (sel("SigmaPotato"))
             {
-                var fd = new Finding { Name = "SigmaPotato", Mechanism = "DCOM activation + OLE32 unmarshal, Win8.1/Server2012R2 .. Win11/Server2022 (CLSID based)", Tool = "GuitreSigma/SigmaPotato (fork r3d-0r30n)", Mitigation = "Restrict DCOM, remove CLSID", ExampleCommand = "SigmaPotato.exe -clsid 4991D34B-80A1-4291-83B6-3328366B9097 -prog cmd.exe" };
-                bool okBuild = sys.BuildNumber >= 9200 && sys.BuildNumber <= 26100;
-                bool dcom = Running(svcs, "RpcSs") || Running(svcs, "DcomLaunch");
+                var fd = new Finding { Name = "SigmaPotato", Mechanism = "DCOM activation via ORCB hook + OLE32 unmarshal, Win8/Server2012 .. Win11/Server2022 (no CLSID required)", Tool = "GuitreSigma/SigmaPotato (fork r3d-0r30n)", Mitigation = "Restrict DCOM, 2024 CUs", ExampleCommand = "SigmaPotato.exe -prog cmd.exe" };
+                bool dcom = Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch");
                 bool clsid = Collector.ClsidRegistered("4991D34B-80A1-4291-83B6-3328366B9097");
-                fd.Evidence.Add("Build " + sys.BuildNumber + " in 9200..26100 range: " + okBuild);
-                fd.Evidence.Add("DCOM: " + (dcom ? "present" : "missing"));
-                fd.Evidence.Add("BITS CLSID: " + clsid);
-                if (okBuild && dcom && clsid && imp) { fd.Status = "LIKELY"; fd.Confidence = 7; }
-                else if (okBuild && dcom) { fd.Status = "POSSIBLE"; fd.Confidence = 4; }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; }
+                fd.Evidence.Add("Build " + sys.BuildNumber + " (validated range 9200..26100, Win11 24H2 claimed affected)");
+                fd.Evidence.Add("DCOM (RpcSs + DcomLaunch): " + (dcom ? "present" : "missing"));
+                fd.Evidence.Add("BITS CLSID registered: " + clsid + " (informational - not a prerequisite)");
+                if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
+                if (sys.BuildNumber >= 9200 && dcom && privP)
+                {
+                    if (sys.BuildNumber <= 26100) { fd.Status = "VULNERABLE"; fd.Confidence = 9; }
+                    else { fd.Status = "POSSIBLE"; fd.Confidence = 4; fd.Evidence.Add("Build newer than validated range - verify against latest CUs"); }
+                }
+                else if (sys.BuildNumber < 9200) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Build < 9200 (pre-Win8)"); }
+                else if (!dcom) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("DCOM services not running"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 5; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
                 f.Add(fd);
             }
 
             // ---------- 14. HotPotato (legacy, build <= 14393) ----------
             if (sel("HotPotato"))
             {
-                var fd = new Finding { Name = "HotPotato", Mechanism = "Win10 1507/1607 CRL/WPAD CIFS: SYSTEM validates CRL over WPAD -> our SMB relay -> SYSTEM shell", Tool = "seantonnin/HotPotato", Mitigation = "Upgrade Windows", ExampleCommand = "Potato.exe -u <user> -p <pass> -d <dc>" };
-                bool okBuild = sys.BuildNumber >= 10240 && sys.BuildNumber <= 14393;
-                fd.Evidence.Add("Build " + sys.BuildNumber + " in 10240..14393 range: " + okBuild);
-                if (okBuild && imp) { fd.Status = "LIKELY"; fd.Confidence = 6; }
+                var fd = new Finding { Name = "HotPotato", Mechanism = "Win7..Win10 1607 CRL/WPAD CIFS: SYSTEM validates CRL over WPAD -> our SMB relay -> SYSTEM shell (no privilege needed)", Tool = "seantonnin/HotPotato", Mitigation = "Upgrade Windows (build > 14393)", ExampleCommand = "Potato.exe -u <user> -p <pass> -d <dc>" };
+                bool okBuild = sys.BuildNumber >= 7600 && sys.BuildNumber <= 14393;
+                fd.Evidence.Add("Build " + sys.BuildNumber + " in 7600..14393 range (Win7 .. Win10 1607): " + okBuild);
+                if (okBuild)
+                {
+                    fd.Status = "LIKELY"; fd.Confidence = 5;
+                    fd.Evidence.Add("Needs WPAD (no DNS entry or -disable_exhaust false) + UDP 137 NBNS + per-OS trigger (Defender WU / Windows Update / cert-trust-list update); can wait up to 24h");
+                }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("Modern build - HotPotato (2015) era only"); }
                 f.Add(fd);
             }
@@ -1219,10 +1288,17 @@ namespace PotatoHound
             // ---------- 15. RemotePotato0 ----------
             if (sel("RemotePotato0"))
             {
-                var fd = new Finding { Name = "RemotePotato0", Mechanism = "Cross-session: remote admin session + local service session with SeImpersonate; rogue OXID resolver bridges sessions", Tool = "david-rogier/RemotePotato0", Mitigation = "Session isolation, DCOM patches", ExampleCommand = "RemotePotato0.exe -e cmd.exe -l 9999" };
+                var fd = new Finding { Name = "RemotePotato0", Mechanism = "Cross-session: privileged user logged on in session 2 + rogue OXID resolver bridges sessions (no privilege needed in our token)", Tool = "david-rogier/RemotePotato0", Mitigation = "Session isolation, DCOM patches", ExampleCommand = "RemotePotato0.exe -e cmd.exe -l 9999" };
+                bool dcom = Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch");
+                bool clsid = Collector.ClsidRegistered("5167B42F-C111-47A1-ACC4-8EABE61B0B54")
+                           || Collector.ClsidRegistered("BA441419-0B3F-4FB6-A903-D16CC14CCA44");
                 fd.Evidence.Add("Domain member: " + sys.IsDomainMember);
-                if (sys.IsDomainMember && imp) { fd.Status = "INFO"; fd.Confidence = 4; fd.Evidence.Add("Needs a remote admin session to this host (e.g. from DC) + our service session"); }
-                else { fd.Status = "INFO"; fd.Confidence = 1; fd.Evidence.Add("Standalone host - cross-session vector unlikely"); }
+                fd.Evidence.Add("DCOM (RpcSs + DcomLaunch): " + (dcom ? "present" : "missing"));
+                fd.Evidence.Add("Suitable CLSID registered: " + clsid);
+                if (sys.BuildNumber > 17134) fd.Evidence.Add("Build > 17134: local OXID resolver unavailable - remote resolver + socat :135 redirector required");
+                if (dcom && clsid) { fd.Status = "LIKELY"; fd.Confidence = 6; fd.Evidence.Add("Needs a privileged user (e.g. DA) logged on in a second session + NTLM relay infra - manual"); }
+                else if (dcom) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Known CLSIDs not registered - -c accepts per-OS CLSID list"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; fd.Evidence.Add("DCOM services not running"); }
                 f.Add(fd);
             }
 
@@ -1249,8 +1325,16 @@ namespace PotatoHound
                 ServiceInfo ra = null;
                 foreach (var s in svcs.All) if (s.Name == "RemoteAccess") ra = s;
                 bool present = ra != null;
+                bool raRunning = present && ra.State == "Running";
                 fd.Evidence.Add("RemoteAccess service: " + (present ? ra.State + " (as " + ra.Account + ")" : "not found"));
-                if (present) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Verify pipe \\\\.\\pipe\\rasman ACLs + interactive session"); }
+                if (raRunning)
+                {
+                    bool pipe = false;
+                    try { pipe = Collector.NamedPipeWritable("rasman"); } catch { }
+                    if (pipe) { fd.Status = "LIKELY"; fd.Confidence = 7; fd.Evidence.Add("RW access to \\\\.\\pipe\\rasman confirmed"); }
+                    else { fd.Status = "POSSIBLE"; fd.Confidence = 5; fd.Evidence.Add("Verify pipe \\\\.\\pipe\\rasman ACL + interactive session (rasapi32/RasDial)"); }
+                }
+                else if (present) { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("Service installed but stopped - per-session pipes absent until it runs"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
                 f.Add(fd);
             }
@@ -1268,15 +1352,20 @@ namespace PotatoHound
             // ---------- 19. GenericPotato (custom CLSID harness) ----------
             if (sel("GenericPotato"))
             {
-                var fd = new Finding { Name = "GenericPotato", Mechanism = "Generic DCOM activation harness - any vulnerable CLSID (NtApiDotNet based, self-contained)", Tool = "ohpe/GenericPotato", Mitigation = "-", ExampleCommand = "GenericPotato.exe -clsid <clsid> -p cmd.exe" };
+                var fd = new Finding { Name = "GenericPotato", Mechanism = "Generic potato harness: named-pipe/HTTP listener + any NTLM-authenticating trigger you supply (PetitPotam/EfsRpc/PrintSpoofer/DCOM/relay)", Tool = "ohpe/GenericPotato", Mitigation = "-", ExampleCommand = "GenericPotato.exe -p cmd.exe" };
                 int clsidCount = 0;
                 foreach (var c in new[] { "4991D34B-80A1-4291-83B6-3328366B9097", "854A20FB-2D44-457D-992F-EF13785D2B51", "ECABAFBC-7F19-11D2-978E-0000F8757E2A", "A9819296-E5B3-4E67-8226-5E72CE9E1FB7" })
                     if (Collector.ClsidRegistered(c)) clsidCount++;
-                bool dcom = Running(svcs, "RpcSs") || Running(svcs, "DcomLaunch");
-                fd.Evidence.Add("Known CLSIDs registered: " + clsidCount);
-                fd.Evidence.Add("DCOM: " + (dcom ? "present" : "missing"));
-                if (clsidCount > 0 && dcom && imp) { fd.Status = "POSSIBLE"; fd.Confidence = 5; fd.Evidence.Add("Universal harness for custom CLSIDs"); }
-                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; }
+                var triggers = new List<string>();
+                if (Running(svcs, "Efs")) triggers.Add("EfsRpc (Efs running)");
+                if (Running(svcs, "Spooler")) triggers.Add("PrintSpoofer (Spooler running)");
+                if (Running(svcs, "WinRM")) triggers.Add("WinRM (running)");
+                if (Running(svcs, "RpcSs") && Running(svcs, "DcomLaunch") && clsidCount > 0) triggers.Add("DCOM CLSIDs x" + clsidCount);
+                if (sys.IsDomainMember) triggers.Add("relay to DC");
+                fd.Evidence.Add("Available triggers on this host: " + (triggers.Count > 0 ? string.Join("; ", triggers) : "none found"));
+                if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
+                if (privP) { fd.Status = "POSSIBLE"; fd.Confidence = 6; fd.Evidence.Add("Harness - run with any available NTLM-auth target above"); }
+                else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 3; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
                 f.Add(fd);
             }
 
@@ -1284,24 +1373,24 @@ namespace PotatoHound
             string R(string key) { return key; }
             foreach (var fd in f)
             {
-                if (fd.Name.StartsWith("PrintSpoofer")) fd.Requirement = R("Spooler + Imp/Apt");
-                else if (fd.Name.StartsWith("GodPotato")) fd.Requirement = R("build 1809..24H2- + Imp + RpcSs");
-                else if (fd.Name.StartsWith("JuicyPotato")) fd.Requirement = R("vulnerable CLSID + DCOM + Imp/Apt");
-                else if (fd.Name.StartsWith("RottenPotato")) fd.Requirement = R("BITS CLSID + DCOM + Imp");
-                else if (fd.Name.StartsWith("RoguePotato")) fd.Requirement = R("DCOM + CLSID + Imp (+ remote)");
-                else if (fd.Name.StartsWith("LocalPotato")) fd.Requirement = R("unpatched + NTLM + Imp");
-                else if (fd.Name.StartsWith("SharpEfsPotato")) fd.Requirement = R("EFS/EFSRPC + Imp, unpatched");
-                else if (fd.Name.StartsWith("SweetPotato")) fd.Requirement = R("any mode: DCOM/WinRM/EFS/Spooler + Imp");
-                else if (fd.Name.StartsWith("BadPotato")) fd.Requirement = R("Spooler + LSA + Imp");
-                else if (fd.Name.StartsWith("DCOMPotato")) fd.Requirement = R("CLSID + service + Imp");
-                else if (fd.Name.StartsWith("CoercedPotato")) fd.Requirement = R("EFS/ALPC/Spooler coercion + relay");
-                else if (fd.Name.StartsWith("SigmaPotato")) fd.Requirement = R("build 9200..26100 + CLSID + Imp");
-                else if (fd.Name.StartsWith("HotPotato")) fd.Requirement = R("build 10240..14393 + Imp");
-                else if (fd.Name.StartsWith("RemotePotato0")) fd.Requirement = R("2 sessions + Imp + redirector");
+                if (fd.Name.StartsWith("PrintSpoofer")) fd.Requirement = R("Spooler + Imp present");
+                else if (fd.Name.StartsWith("GodPotato")) fd.Requirement = R("build 9200+ + Imp present + RpcSs+Dcom");
+                else if (fd.Name.StartsWith("JuicyPotato")) fd.Requirement = R("CLSID(+APPID) + DCOM + Imp/Apt present");
+                else if (fd.Name.StartsWith("RottenPotato")) fd.Requirement = R("BITS CLSID + DCOM + Imp/Apt present");
+                else if (fd.Name.StartsWith("RoguePotato")) fd.Requirement = R("DCOM + APPID CLSID + Imp present");
+                else if (fd.Name.StartsWith("LocalPotato")) fd.Requirement = R("NTLM + target (SMB unpatched / HTTP)");
+                else if (fd.Name.StartsWith("SharpEfsPotato")) fd.Requirement = R("EFS/EFSRPC + Imp/Apt present, unpatched");
+                else if (fd.Name.StartsWith("SweetPotato")) fd.Requirement = R("any mode: DCOM-BITS/WinRM/EFS/Spooler + Imp/Apt");
+                else if (fd.Name.StartsWith("BadPotato")) fd.Requirement = R("Spooler + LSA (no priv needed)");
+                else if (fd.Name.StartsWith("DCOMPotato")) fd.Requirement = R("CLSID + service running + Imp present");
+                else if (fd.Name.StartsWith("CoercedPotato")) fd.Requirement = R("EFSR/RPWN target + Imp/Apt ENABLED");
+                else if (fd.Name.StartsWith("SigmaPotato")) fd.Requirement = R("build 9200+ + DCOM + Imp/Apt present");
+                else if (fd.Name.StartsWith("HotPotato")) fd.Requirement = R("build 7600..14393 + WPAD/NBNS (no priv)");
+                else if (fd.Name.StartsWith("RemotePotato0")) fd.Requirement = R("DCOM + CLSID + privileged 2nd session");
                 else if (fd.Name.StartsWith("RogueWinRM")) fd.Requirement = R("free port 5985 + WinRM");
-                else if (fd.Name.StartsWith("Rasman")) fd.Requirement = R("RemoteAccess + pipe ACL + session");
+                else if (fd.Name.StartsWith("Rasman")) fd.Requirement = R("RemoteAccess running + pipe ACL");
                 else if (fd.Name.StartsWith("CertPotato")) fd.Requirement = R("AD CS ESC1/ESC8 + PKINIT (domain)");
-                else if (fd.Name.StartsWith("GenericPotato")) fd.Requirement = R("any CLSID + DCOM + Imp");
+                else if (fd.Name.StartsWith("GenericPotato")) fd.Requirement = R("Imp/Apt present + any NTLM trigger");
             }
             return f;
         }
@@ -1329,7 +1418,7 @@ namespace PotatoHound
             var b = new StringBuilder();
             void L(string s = "") { b.AppendLine(s); }
             void H(string s) { b.AppendLine(s); }
-            bool hasRequired = tok.SeImpersonate || tok.SeAssignPrimaryToken;
+            bool hasRequired = tok.SeImpersonatePresent || tok.SeAssignPrimaryTokenPresent;
             string Trunc(string s, int n)
             {
                 if (string.IsNullOrEmpty(s)) return new string(' ', n);
@@ -1396,9 +1485,19 @@ namespace PotatoHound
                     L("      " + C(color, "1;32", p) + tag);
                 }
             }
+            var heldDisabled = tok.Privileges
+                .Where(p => !p.Enabled && !p.Removed && (p.Name == "SeImpersonatePrivilege" || p.Name == "SeAssignPrimaryTokenPrivilege"))
+                .Select(p => p.Name).ToList();
+            foreach (var p in heldDisabled)
+                L("      " + C(color, "1;33", p) + "   <== KEY (present, disabled - tool enables it via AdjustTokenPrivileges)");
 
             if (hasRequired)
-                L("    >> [+] CONTEXT HAS SeImpersonate/SeAssignPrimaryToken - " + C(color, "1;32", "potatoes can run directly from here"));
+            {
+                if (tok.SeImpersonate || tok.SeAssignPrimaryToken)
+                    L("    >> [+] CONTEXT HAS SeImpersonate/SeAssignPrimaryToken - " + C(color, "1;32", "potatoes can run directly from here"));
+                else
+                    L("    >> [+] CONTEXT HOLDS SeImpersonate/SeAssignPrimaryToken (disabled) - " + C(color, "1;32", "potatoes can run directly from here (tool enables the privilege)"));
+            }
             L("----------------------------------------------------------------");
 
             }
@@ -1494,9 +1593,11 @@ namespace PotatoHound
             b.Append("\"uac\":" + (pol.UACEnabled ? "true" : "false") + ",\"lsaPPL\":" + (pol.LsaPPL || pol.LsaCfgProtected ? "true" : "false") + ",\"credGuard\":" + (pol.CredentialGuard ? "true" : "false") + ",");
             b.Append("\"appLocker\":" + (pol.AppLocker ? "true" : "false") + ",\"deviceGuard\":" + (pol.DeviceGuard ? "true" : "false") + ",\"ntlmSending\":" + S(pol.RestrictSendingNTLM == 2 ? "blocked" : "allowed") + ",\"avEdr\":" + S(string.Join(";", pol.AvEdr)) + "}");
             b.Append(",\"services\":{\"total\":" + svcs.All.Count + ",\"running\":" + svcs.All.Count(s => s.State == "Running") + ",\"unquotedPaths\":" + svcs.Unquoted.Count + ",\"writableImages\":" + svcs.WritableImages.Count + "}");
-            b.Append(",\"context\":{\"hasRequiredPrivs\":" + (tok.SeImpersonate || tok.SeAssignPrimaryToken ? "true" : "false") +
+            b.Append(",\"context\":{\"hasRequiredPrivs\":" + (tok.SeImpersonatePresent || tok.SeAssignPrimaryTokenPresent ? "true" : "false") +
                     ",\"impersonate\":" + (tok.SeImpersonate ? "true" : "false") +
-                    ",\"assignPrimaryToken\":" + (tok.SeAssignPrimaryToken ? "true" : "false") + "}");
+                    ",\"impersonatePresent\":" + (tok.SeImpersonatePresent ? "true" : "false") +
+                    ",\"assignPrimaryToken\":" + (tok.SeAssignPrimaryToken ? "true" : "false") +
+                    ",\"assignPrimaryTokenPresent\":" + (tok.SeAssignPrimaryTokenPresent ? "true" : "false") + "}");
             b.Append(",\"accountsWithPrivs\":[");
             for (int a = 0; a < accounts.Count; a++)
             {
@@ -1635,7 +1736,7 @@ namespace PotatoHound
                 var svcs = Collector.GetServices();
                 var hotfixes = Collector.GetHotfixes();
                 var findings = Checks.RunAll(sys, tok, pol, svcs, hotfixes, only);
-                bool hasRequired = tok.SeImpersonate || tok.SeAssignPrimaryToken;
+                bool hasRequired = tok.SeImpersonatePresent || tok.SeAssignPrimaryTokenPresent;
                 var accounts = (!hasRequired || only != null) ? Collector.GetAccounts(svcs) : new List<AccountRow>();
 
                 string path = outFile;
