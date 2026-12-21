@@ -14,7 +14,7 @@ Re-implementation of `SeImpersonateAuditor.ps1` — checks are built from the ac
 - **Services** — status / account / image path for the key potato-relevant services, unquoted paths, writable images, custom service accounts
 - **Logged-in users** that hold `SeImpersonate` / `SeAssignPrimaryToken` (live token scan + default policy) — contexts from which a potato lands you in SYSTEM
 
-### Vectors (17+)
+### Vectors (19 checks)
 
 | Vector | Mechanism |
 |---|---|
@@ -40,13 +40,14 @@ Re-implementation of `SeImpersonateAuditor.ps1` — checks are built from the ac
 
 Each finding carries: status (`VULNERABLE` / `LIKELY` / `POSSIBLE` / `NOT_VULNERABLE` / `INFO`), confidence 0–10, evidence lines, tool reference and mitigation.
 
-**Privilege semantics** (verified against the exploit sources): most potatoes call `AdjustTokenPrivileges` themselves, so a privilege **present in the token but disabled** is treated as exploitable (`POSSIBLE 3` → `VULNERABLE` for e.g. PrintSpoofer). The exception is `CoercedPotato` (bundled ohpe source) — it never enables the privilege itself, so it requires `SeImpersonate`/`SeAssignPrimaryToken` **already enabled**. `BadPotato`, `LocalPotato`, `HotPotato` and `RemotePotato0` need **no privilege at all** in the current token.
+**Privilege semantics** (verified against the exploit sources): most potatoes call `AdjustTokenPrivileges` themselves, so a privilege **present in the token but disabled** is treated as exploitable (`POSSIBLE 3` → `VULNERABLE` for e.g. PrintSpoofer). The exceptions are `CoercedPotato` (bundled ohpe source) and `BadPotato` (bundled BeichenDream source) — neither enables the privilege itself, so they require `SeImpersonate`/`SeAssignPrimaryToken` **already enabled** (`BadPotato`: `OpenThreadToken(Impersonation)` + `CreateProcessWithTokenW`). `LocalPotato`, `HotPotato` and `RemotePotato0` need **no privilege at all** in the current token.
 
 ## Usage
 
 ```
 PotatoHound.exe                 full report to console
-PotatoHound.exe --json          print JSON to stdout
+PotatoHound.exe --json          print JSON to stdout (after the text report)
+PotatoHound.exe --json --quiet  clean JSON only (C2 parsing)
 PotatoHound.exe --out <path>    save report to path (not written by default)
 PotatoHound.exe --quiet         no console output
 PotatoHound.exe --no-color      plain console output
@@ -55,6 +56,8 @@ PotatoHound.exe --vectors A,B  vector assessment details (only listed vectors)
 PotatoHound.exe -v              list all checkable vectors
 PotatoHound.exe -h              help
 ```
+
+`--vectors` names are **case-insensitive and substring-tolerant**: `--vectors godpOtato`, `--vectors spoofer,dcom,efs` all work (partial names resolve to every matching check, e.g. `dcom` → both DCOMPotato modes). Unknown names are warned and ignored: `[!] Unknown vector 'xyz' - ignored (see -v for the list)`.
 
 ### Exit code (for C2 scripting)
 
@@ -66,11 +69,11 @@ PotatoHound.exe -h              help
 # minimal output for C2: only the matrix
 PotatoHound.exe --no-color
 
-# deep-dive on specific vectors (also prints users you can potato from)
-PotatoHound.exe --vectors GodPotato,SigmaPotato
+# deep-dive on specific vectors (case-insensitive, partial names OK; also prints users you can potato from)
+PotatoHound.exe --vectors godpotato,sigma
 
-# machine-readable
-PotatoHound.exe --json
+# machine-readable, clean JSON only
+PotatoHound.exe --json --quiet
 ```
 
 ## C2 (Cobalt Strike `execute-assembly`)
