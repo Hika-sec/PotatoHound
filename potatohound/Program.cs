@@ -1141,10 +1141,10 @@ namespace PotatoHound
                 f.Add(fd);
             }
 
-            // ---------- 7. SharpEfsPotato / EfsPotato (CVE-2023-21699) ----------
+            // ---------- 7. SharpEfsPotato / EfsPotato (CVE-2021-36942 bypass via EfsRpcEncryptFileSrv) ----------
             if (sel("EfsPotato"))
             {
-                var fd = new Finding { Name = "SharpEfsPotato / EfsPotato", Mechanism = "EFS RPC EfsRpcOpenFileRaw with crafted IStream storage trigger -> SYSTEM unmarshal (CVE-2023-21699)", Tool = "bugch3ck/SharpEfsPotato, zcgonvh/EfsPotato", Mitigation = "Feb-2023 CUs (KB5022126/KB5011048 etc.) or disable EFS", ExampleCommand = "SharpEfsPotato.exe -cmd \"cmd /c whoami\"" };
+                var fd = new Finding { Name = "SharpEfsPotato / EfsPotato", Mechanism = "EFS RPC EfsRpcEncryptFileSrv trigger - documented bypass of the CVE-2021-36942 EfsRpcOpenFileRaw fix -> SYSTEM unmarshal", Tool = "bugch3ck/SharpEfsPotato, zcgonvh/EfsPotato", Mitigation = "2021-22 EFS CUs (CVE-2021-43217/43893, CVE-2021-36942, CVE-2022-30145) + Jan/Feb-2023 MS-EFSR window, or disable EFS", ExampleCommand = "SharpEfsPotato.exe -p cmd.exe -a \"/c whoami\"" };
                 bool efs = Running(svcs, "Efs");
                 bool dcLsass = sys.IsDC; // on DCs LSASS hosts EFSRPC (lsarpc pipe), Efs service usually stopped
                 bool target = efs || dcLsass;
@@ -1156,19 +1156,20 @@ namespace PotatoHound
                 }
                 catch { }
                 bool patched = kb(new[] { "KB5022121", "KB5022122", "KB5022123", "KB5022124", "KB5022125", "KB5022126", "KB5022127", "KB5022128", "KB5022129", "KB5022130", "KB5022131", "KB5022132", "KB5022133", "KB5011039", "KB5011040", "KB5011047", "KB5011048", "KB5024048", "KB5024068", "KB5024074", "KB5024075", "KB5024076" });
-                fd.Evidence.Add("Efs service: " + (efs ? "running (efsrpc pipe)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC (use EfsPotato with lsarpc pipe)" : "not running and not a DC"));
+                fd.Evidence.Add("Efs service: " + (efs ? "running (efsrpc pipe)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC (zcgonvh EfsPotato can hit it via lsarpc pipe; SharpEfsPotato binds only the efsrpc endpoint)" : "not running and not a DC"));
                 fd.Evidence.Add("EFSRPC interface DF1941C5 registered: " + iface);
-                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (patched ? "present (vector killed)" : "not found"));
+                fd.Evidence.Add("MS-EFSR fix window CUs (Jan/Feb-2023 Patch Tuesday family + superseding): " + (patched ? "present (patched)" : "not found"));
                 if (privP && !imp && !apt) fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken present but disabled - tool enables it itself");
                 if (privP && target && iface && !patched)
                 {
                     fd.Status = efs ? "VULNERABLE" : "LIKELY"; fd.Confidence = efs ? 8 : 7;
-                    if (sys.BuildNumber < 14393) fd.Evidence.Add("Build < 14393 (Win10 1507/1511, out of support): no EFS fix released for this build - vector stays open");
+                    if (sys.BuildNumber >= 19044) fd.Evidence.Add("Build >= 19044: 2021-22 EFS fixes shipped out of box, but the tool targets the EfsRpcEncryptFileSrv bypass - applicability on this build unverified");
+                    if (sys.BuildNumber < 14393) fd.Evidence.Add("Build < 14393 (Win10 1507/1511, out of support): 2021-22 EFS fixes were backported but no later CUs apply - vector stays open");
                 }
                 else if (privP && target && iface && patched)
                 {
                     fd.Status = "NOT_VULNERABLE"; fd.Confidence = 6;
-                    fd.Evidence.Add("HARD CUTOFF: Jan/Feb-2023 EFS CUs present - EfsRpcOpenFileRaw path patched (fix released for supported builds 14393+, KB5022121-133 / KB5011039-48 + superseding May-2023 CUs)");
+                    fd.Evidence.Add("CUTOFF: Jan/Feb-2023 MS-EFSR fix-window CUs present (KB502212x / KB5011039-48 family + superseding) - EfsRpcOpenFileRaw path patched; the tool claims the EfsRpcEncryptFileSrv bypass - verify with a PoC before ruling out");
                 }
                 else if (target && iface) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("SeImpersonate/SeAssignPrimaryToken not in current token"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = efs || iface || dcLsass ? 2 : 1; }
@@ -1244,7 +1245,7 @@ namespace PotatoHound
             // ---------- 12. CoercedPotato ----------
             if (sel("CoercedPotato"))
             {
-                var fd = new Finding { Name = "CoercedPotato", Mechanism = "Coerce SYSTEM to RPC to our listener: MS-EFSR (efsrpc/lsarpc) or MS-RPWN (spoolss) - bundled source", Tool = "ohpe/CoercedPotato", Mitigation = "Jan/Feb-2023 EFS CUs, spooler CUs, restrict NTLM", ExampleCommand = "CoercedPotato.exe -c \"cmd /c whoami\" -i ms-efsr" };
+                var fd = new Finding { Name = "CoercedPotato", Mechanism = "Coerce SYSTEM to RPC to our listener: MS-EFSR (efsrpc/lsarpc) or MS-RPWN (spoolss) - bundled source", Tool = "ohpe/CoercedPotato", Mitigation = "Jan/Feb-2023 Patch Tuesday (MS-EFSR fix window), restrict spooler/NTLM", ExampleCommand = "CoercedPotato.exe -c \"cmd /c whoami\" -i ms-efsr" };
                 bool efs = Running(svcs, "Efs");
                 bool dcLsass = sys.IsDC;
                 bool efsMode = efs || dcLsass; // on DCs LSASS hosts EFSRPC
@@ -1252,11 +1253,11 @@ namespace PotatoHound
                 bool efsPatched = kb(new[] { "KB5022121", "KB5022122", "KB5022123", "KB5022124", "KB5022125", "KB5022126", "KB5022127", "KB5022128", "KB5022129", "KB5022130", "KB5022131", "KB5022132", "KB5022133", "KB5011039", "KB5011040", "KB5011047", "KB5011048", "KB5024048", "KB5024068", "KB5024074", "KB5024075", "KB5024076" });
                 fd.Evidence.Add("Efs service: " + (efs ? "running (EFSRPC coercion)" : dcLsass ? "not running - DC: LSASS hosts EFSRPC" : "not running"));
                 fd.Evidence.Add("Spooler: " + (spool ? "running (MS-RPWN coercion)" : "not running"));
-                fd.Evidence.Add("EFS patches (Jan/Feb 2023): " + (efsPatched ? "present - EFSRPC path patched (fix released for supported builds 14393+, KB5022121-133 / KB5011039-48 + superseding CUs)" : "not found - EFSRPC path open"));
+                fd.Evidence.Add("EFS patches (Jan/Feb-2023 MS-EFSR fix window + superseding): " + (efsPatched ? "present - EFSRPC path patched" : "not found - EFSRPC path open"));
                 // bundled source has no AdjustTokenPrivileges - the privilege must be ENABLED (imp/apt)
                 if (privE && (spool || (efsMode && !efsPatched))) { fd.Status = "LIKELY"; fd.Confidence = 7; }
                 else if (privE && spool) { fd.Status = "LIKELY"; fd.Confidence = 5; fd.Evidence.Add("MS-RPWN only (EFS path patched)"); }
-                else if (privE && efsMode) { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("EfsRpcOpenFileRaw patched; remaining EFSR functions marked not-working in source"); }
+                else if (privE && efsMode) { fd.Status = "POSSIBLE"; fd.Confidence = 2; fd.Evidence.Add("EfsRpcOpenFileRaw patched; source marks only EfsRpcFileKeyInfo/Ex not-working - other ms-efsr coercing functions may still work, verify"); }
                 else if (privE) { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 2; fd.Evidence.Add("No coercion target (Efs/LSA-DC/Spooler) available"); }
                 else if (efsMode || spool) { fd.Status = "POSSIBLE"; fd.Confidence = 3; fd.Evidence.Add("Privilege not enabled in this token - works when run from a service holding it enabled"); }
                 else { fd.Status = "NOT_VULNERABLE"; fd.Confidence = 1; }
@@ -1406,7 +1407,7 @@ namespace PotatoHound
                 else if (fd.Name.StartsWith("RottenPotato")) fd.Requirement = R("BITS CLSID + DCOM + Imp/Apt present");
                 else if (fd.Name.StartsWith("RoguePotato")) fd.Requirement = R("DCOM + APPID CLSID + Imp present");
                 else if (fd.Name.StartsWith("LocalPotato")) fd.Requirement = R("NTLM + target; SMB patched from 17763+KB");
-                else if (fd.Name.StartsWith("SharpEfsPotato")) fd.Requirement = R("EFS/EFSRPC + Imp/Apt present; patched from 17763+KB");
+                else if (fd.Name.StartsWith("SharpEfsPotato")) fd.Requirement = R("EFS/EFSRPC + Imp/Apt present; MS-EFSR CUs");
                 else if (fd.Name.StartsWith("SweetPotato")) fd.Requirement = R("any mode: DCOM-BITS/WinRM/EFS/Spooler + Imp/Apt");
                 else if (fd.Name.StartsWith("BadPotato")) fd.Requirement = R("Spooler + Imp+Apt ENABLED");
                 else if (fd.Name.StartsWith("DCOMPotato")) fd.Requirement = R("CLSID + service running + Imp present");

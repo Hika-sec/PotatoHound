@@ -23,7 +23,7 @@ Re-implementation of `SeImpersonateAuditor.ps1` — checks are built from the ac
 | JuicyPotatoNG / RottenPotatoNG | DCOM LocalActivation on vulnerable CLSIDs |
 | RoguePotato | Rogue OXID resolver on redirected port 135 |
 | LocalPotato (CVE-2023-21746) | NTLM local reflection via Print Notify / LSA |
-| SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcOpenFileRaw` (CVE-2023-21699) |
+| SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcEncryptFileSrv` — bypass of the CVE-2021-36942 `EfsRpcOpenFileRaw` fix |
 | SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
 | BadPotato | Spooler MS-RPWN + LSA RPC |
 | DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
