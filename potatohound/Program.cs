@@ -1589,16 +1589,24 @@ namespace PotatoHound
             L(C(color, "1;36", "[" + matrixSec + "] MATRIX: vector fitness for THIS context"));
             L("    [VECTOR                            ] STATUS           CONF   KEY REQUIREMENT");
             L("    ----------------------------------   ---------------  ----   ----------------------------------------");
+            var exploits = findings.Where(f => f.Status == "VULNERABLE" || f.Status == "LIKELY" || f.Status == "POSSIBLE").ToList();
             foreach (var fd in findings)
             {
-                bool fit = fd.Status == "VULNERABLE" || fd.Status == "LIKELY";
-                string mark = fit ? C(color, "1;31", "[FIT]") : "[-  -]";
+                bool fit = fd.Status == "VULNERABLE" || fd.Status == "LIKELY" || fd.Status == "POSSIBLE";
+                string mark = fit ? C(color, "1;31", "[VULNERABILITY]") : "[-  -]";
                 L("    [" + Trunc(fd.Name, 30) + "] " +
                   C(color, StatusColor(fd.Status), fd.Status.PadRight(15)) + " " +
                   (fd.Confidence + "/10") + "   " +
                   Trunc(fd.Requirement, 40) + "  " + mark);
             }
             L("    ----------------------------------   ---------------  ----   ----------------------------------------");
+            if (exploits.Count > 0)
+            {
+                L();
+                L(C(color, "1;31", ">> [+] VULNERABILITY (" + exploits.Count + " exploitable vector(s) for THIS context):"));
+                foreach (var fd in exploits)
+                    L(C(color, "1;31", "   VULNERABILITY  " + fd.Name.PadRight(32) + " " + fd.Status.PadRight(13) + fd.Confidence + "/10"));
+            }
             return b.ToString();
         }
 

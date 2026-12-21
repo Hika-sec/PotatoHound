@@ -126,8 +126,17 @@ No Visual Studio, no .NET Framework targeting packs, no NuGet restore of runtime
     [PrintSpoofer                  ] NOT_VULNERABLE  2/10   Spooler + Imp present               [-  -]
     [GodPotato                     ] NOT_VULNERABLE  5/10   build 9200..26099 + Imp present +~  [-  -]
     ...
+    [LocalPotato (CVE-2023-21746)  ] VULNERABLE      8/10   NTLM + target; SMB patched from ~  [VULNERABILITY]
+    ...
     ----------------------------------   ---------------  ----   ----------------------------------------
+
+    >> [+] VULNERABILITY (8 exploitable vector(s) for THIS context):
+       VULNERABILITY  LocalPotato (CVE-2023-21746)     VULNERABLE   8/10
+       VULNERABILITY  RemotePotato0                    LIKELY       6/10
+       VULNERABILITY  RogueWinRM                       POSSIBLE     5/10
+       ...
 ```
+Every vector that can plausibly exploit into SYSTEM from the current context is tagged `[VULNERABILITY]` in the matrix (bold red) and repeated in the closing `>> [+] VULNERABILITY (n ...)` block — grep for `VULNERABILITY` to collect the shortlist.
 
 ## Notes
 
