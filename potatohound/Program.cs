@@ -1664,6 +1664,38 @@ namespace PotatoHound
     internal static class Program
     {
         // exact --vectors tokens + year the vector/tool was published
+        // canonical check tokens used by Checks.RunAll sel() - keep in sync
+        static readonly string[] VectorTokens =
+        {
+            "PrintSpoofer", "GodPotato", "JuicyPotato", "RottenPotato", "RoguePotato",
+            "LocalPotato", "EfsPotato", "SweetPotato", "BadPotato",
+            "DCOMPotato-PrinterNotify", "DCOMPotato-McpManagement",
+            "CoercedPotato", "SigmaPotato", "HotPotato", "RemotePotato0",
+            "Rasman", "RogueWinRM", "CertPotato", "GenericPotato",
+        };
+
+        // case-insensitive, substring-tolerant vector name resolution:
+        // "godpotato" / "GODPOTATO" / "spoofer" / "dcom" (matches both DCOMPotato modes)
+        static string[] ResolveVectors(string[] input)
+        {
+            var res = new List<string>();
+            foreach (var raw in input)
+            {
+                var t = raw.Trim();
+                if (t.Length == 0) continue;
+                var hit = VectorTokens.Where(x => x.Equals(t, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (hit.Count == 0)
+                    hit = VectorTokens.Where(x => x.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                if (hit.Count == 0)
+                {
+                    Console.WriteLine("[!] Unknown vector '" + raw + "' - ignored (see -v for the list)");
+                    continue;
+                }
+                foreach (var h in hit) if (!res.Contains(h)) res.Add(h);
+            }
+            return res.ToArray();
+        }
+
         static readonly (string Name, int Year)[] Vectors = new[]
         {
             ("GodPotato", 2025),
@@ -1740,7 +1772,7 @@ namespace PotatoHound
                 else if (a == "--vectors" || a == "-v")
                 {
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("-"))
-                        only = args[++i].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                        only = ResolveVectors(args[++i].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
                     bool c = forceColor || (!noColor && !Console.IsOutputRedirected);
                     if (only == null || only.Length == 0)
                     {
