@@ -1614,9 +1614,9 @@ namespace PotatoHound
                 .ToList();
             if (exploits.Count > 0)
             {
-                L(C(color, "1;31", ">> [+] VULNERABILITY (" + exploits.Count + " exploitable vector(s) for THIS context):"));
+                L(C(color, "1;33", ">> [+] VULNERABILITY (" + exploits.Count + " exploitable vector(s) for THIS context):"));
                 foreach (var fd in exploits)
-                    L(C(color, "1;31", "   VULNERABILITY  " + fd.Name.PadRight(32) + " " + fd.Status.PadRight(13) + fd.Confidence + "/10"));
+                    L(C(color, "1;33", "   VULNERABILITY  " + fd.Name.PadRight(32) + " " + fd.Status.PadRight(13) + fd.Confidence + "/10"));
             }
             return b.ToString();
         }

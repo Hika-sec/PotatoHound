@@ -58,7 +58,7 @@ PotatoHound.exe -v              list all checkable vectors
 PotatoHound.exe -h              help
 ```
 
-By default the report ends with the red `>> [+] VULNERABILITY (n ...)` shortlist — exploitable vectors sorted most severe first (`VULNERABLE` → `LIKELY` → `POSSIBLE`, then confidence descending). The full 19-vector matrix with all NOT_VULNERABLE rows is available via `--verbose`.
+By default the report ends with the bold yellow `>> [+] VULNERABILITY (n ...)` shortlist — exploitable vectors sorted most severe first (`VULNERABLE` → `LIKELY` → `POSSIBLE`, then confidence descending). The full 19-vector matrix with all NOT_VULNERABLE rows is available via `--verbose`.
 
 `--vectors` names are **case-insensitive and substring-tolerant**: `--vectors godpOtato`, `--vectors spoofer,dcom,efs` all work (partial names resolve to every matching check, e.g. `dcom` → both DCOMPotato modes). Unknown names are warned and ignored: `[!] Unknown vector 'xyz' - ignored (see -v for the list)`.
 
