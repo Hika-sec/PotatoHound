@@ -8,7 +8,7 @@
 - Service analysis: status, account, image path, unquoted paths, writable images
 - Finds logged-in users holding `SeImpersonate` / `SeAssignPrimaryToken` (live token scan + default policy) - the contexts from which a potato lands in SYSTEM
 - Each finding: status (`VULNERABLE`/`LIKELY`/`POSSIBLE`/`NOT_VULNERABLE`/`INFO`), confidence 0-10, evidence, tool reference, mitigation
-- Exploitable vectors are tagged **`[VULNERABILITY]`** (bold red) in the matrix and repeated in the closing `>> [+] VULNERABILITY (n ...)` shortlist block — grep for `VULNERABILITY` to collect the shortlist
+- The report ends with a red `>> [+] VULNERABILITY (n ...)` shortlist — exploitable vectors sorted most severe first; the full 19-vector matrix (with `[VULNERABILITY]` tags) is available via `--verbose`
 - Hard build cutoffs: a vector is cut off the moment the OS ships the fix out of the box (GodPotato/SigmaPotato from build 26100, HotPotato above 14393, RemotePotato0 downgraded from 26100); CU-only fixes (LocalPotato, EFS) are cut only when the CU itself is installed
 - Exit code = number of `VULNERABLE`/`LIKELY` findings (C2 scripting)
 - Privilege semantics are per-exploit (verified against the exploit sources): most potatoes `AdjustTokenPrivileges` themselves, so a privilege **present but disabled** in the token counts as exploitable; `BadPotato` / `CoercedPotato` (no `AdjustTokenPrivileges` in the bundled source) require it **enabled**; `LocalPotato` / `HotPotato` / `RemotePotato0` need **no privilege at all**
@@ -42,6 +42,7 @@ PotatoHound.exe                 full report to console
 PotatoHound.exe --json --quiet  clean JSON only (C2 parsing)
 PotatoHound.exe --out <path>    save report to path
 PotatoHound.exe --vectors A,B  vector assessment details (only listed vectors)
+PotatoHound.exe --verbose       full 19-vector matrix (default: VULNERABILITY shortlist only)
 PotatoHound.exe --force-color   color even when redirected
 PotatoHound.exe --no-color      plain console
 PotatoHound.exe -v              list all checkable vectors

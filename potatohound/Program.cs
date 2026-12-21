@@ -25,6 +25,7 @@
 //    PotatoHound.exe --quiet         no console output
 //    PotatoHound.exe --no-color      plain console output
 //    PotatoHound.exe --vectors A,B   show vector details (only for listed vectors)
+//    PotatoHound.exe --verbose       show the full 19-vector matrix (default: shortlist only)
 //
 //  Exit code: 0 = no strong vectors, N = number of VULNERABLE/LIKELY findings,
 //             2 = fatal error. Handy for C2 scripting.
@@ -1441,7 +1442,7 @@ namespace PotatoHound
             }
         }
 
-        public static string BuildText(SystemInfo sys, TokenInfo tok, Policies pol, ServiceScan svcs, List<string> hotfixes, List<Finding> findings, List<AccountRow> accounts, bool showDetails, bool color)
+        public static string BuildText(SystemInfo sys, TokenInfo tok, Policies pol, ServiceScan svcs, List<string> hotfixes, List<Finding> findings, List<AccountRow> accounts, bool showDetails, bool showMatrix, bool color)
         {
             var b = new StringBuilder();
             void L(string s = "") { b.AppendLine(s); }
@@ -1586,24 +1587,33 @@ namespace PotatoHound
                 matrixSec = 7;
             }
 
-            // MATRIX: what fits / what doesn't
-            L(C(color, "1;36", "[" + matrixSec + "] MATRIX: vector fitness for THIS context"));
-            L("    [VECTOR                            ] STATUS           CONF   KEY REQUIREMENT");
-            L("    ----------------------------------   ---------------  ----   ----------------------------------------");
-            var exploits = findings.Where(f => f.Status == "VULNERABLE" || f.Status == "LIKELY" || f.Status == "POSSIBLE").ToList();
-            foreach (var fd in findings)
+            // MATRIX: what fits / what doesn't (only with --verbose)
+            if (showMatrix)
             {
-                bool fit = fd.Status == "VULNERABLE" || fd.Status == "LIKELY" || fd.Status == "POSSIBLE";
-                string mark = fit ? C(color, "1;31", "[VULNERABILITY]") : "[-  -]";
-                L("    [" + Trunc(fd.Name, 30) + "] " +
-                  C(color, StatusColor(fd.Status), fd.Status.PadRight(15)) + " " +
-                  (fd.Confidence + "/10") + "   " +
-                  Trunc(fd.Requirement, 40) + "  " + mark);
+                L(C(color, "1;36", "[" + matrixSec + "] MATRIX: vector fitness for THIS context"));
+                L("    [VECTOR                            ] STATUS           CONF   KEY REQUIREMENT");
+                L("    ----------------------------------   ---------------  ----   ----------------------------------------");
+                foreach (var fd in findings)
+                {
+                    bool fit = fd.Status == "VULNERABLE" || fd.Status == "LIKELY" || fd.Status == "POSSIBLE";
+                    string mark = fit ? C(color, "1;31", "[VULNERABILITY]") : "[-  -]";
+                    L("    [" + Trunc(fd.Name, 30) + "] " +
+                      C(color, StatusColor(fd.Status), fd.Status.PadRight(15)) + " " +
+                      (fd.Confidence + "/10") + "   " +
+                      Trunc(fd.Requirement, 40) + "  " + mark);
+                }
+                L("    ----------------------------------   ---------------  ----   ----------------------------------------");
+                L();
             }
-            L("    ----------------------------------   ---------------  ----   ----------------------------------------");
+
+            // VULNERABILITY shortlist - always shown, most severe first
+            var exploits = findings
+                .Where(f => f.Status == "VULNERABLE" || f.Status == "LIKELY" || f.Status == "POSSIBLE")
+                .OrderBy(f => f.Status == "VULNERABLE" ? 0 : f.Status == "LIKELY" ? 1 : 2)
+                .ThenByDescending(f => f.Confidence)
+                .ToList();
             if (exploits.Count > 0)
             {
-                L();
                 L(C(color, "1;31", ">> [+] VULNERABILITY (" + exploits.Count + " exploitable vector(s) for THIS context):"));
                 foreach (var fd in exploits)
                     L(C(color, "1;31", "   VULNERABILITY  " + fd.Name.PadRight(32) + " " + fd.Status.PadRight(13) + fd.Confidence + "/10"));
@@ -1744,7 +1754,7 @@ namespace PotatoHound
 
         static int Main(string[] args)
         {
-            bool json = false, quiet = false, noColor = false, forceColor = false;
+            bool json = false, quiet = false, noColor = false, forceColor = false, verbose = false;
             string outFile = null;
             string[] only = null;
 
@@ -1768,6 +1778,7 @@ namespace PotatoHound
                 else if (a == "--quiet" || a == "-q") quiet = true;
                 else if (a == "--no-color") noColor = true;
                 else if (a == "--force-color") forceColor = true;
+                else if (a == "--verbose" || a == "-verbose") verbose = true;
                 else if (a == "--out" || a == "-o") { if (i + 1 < args.Length) outFile = args[++i]; }
                 else if (a == "--vectors" || a == "-v")
                 {
@@ -1789,7 +1800,8 @@ namespace PotatoHound
                         "  --json         print JSON to stdout\n  --quiet        no console output\n" +
                         "  --no-color     plain console\n  --force-color  color even when redirected\n" +
                         "  --out <path>   save report\n" +
-                        "  --vectors A,B  show VECTOR ASSESSMENT details (only for listed vectors)\n");
+                        "  --vectors A,B  show VECTOR ASSESSMENT details (only for listed vectors)\n" +
+                        "  --verbose      show the full 19-vector matrix (default: VULNERABILITY shortlist only)\n");
                     PrintVectorList(c);
                     return 0;
                 }
@@ -1811,13 +1823,13 @@ namespace PotatoHound
 
                 if (path != null)
                 {
-                    try { File.WriteAllText(path, json ? Report.BuildJson(sys, tok, pol, svcs, hotfixes, findings, accounts) : Report.BuildText(sys, tok, pol, svcs, hotfixes, findings, accounts, only != null, false), new System.Text.UTF8Encoding(true)); }
+                    try { File.WriteAllText(path, json ? Report.BuildJson(sys, tok, pol, svcs, hotfixes, findings, accounts) : Report.BuildText(sys, tok, pol, svcs, hotfixes, findings, accounts, only != null, verbose, false), new System.Text.UTF8Encoding(true)); }
                     catch (Exception e) { if (!quiet) Console.WriteLine("[!] Could not save report: " + e.Message); }
                 }
 
                 if (!quiet)
                 {
-                    Console.WriteLine(Report.BuildText(sys, tok, pol, svcs, hotfixes, findings, accounts, only != null, color));
+                    Console.WriteLine(Report.BuildText(sys, tok, pol, svcs, hotfixes, findings, accounts, only != null, verbose, color));
                     if (json) Console.WriteLine(Report.BuildJson(sys, tok, pol, svcs, hotfixes, findings, accounts));
                     if (path != null) Console.WriteLine("[*] Report saved to: " + path);
                 }

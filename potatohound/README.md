@@ -53,9 +53,12 @@ PotatoHound.exe --quiet         no console output
 PotatoHound.exe --no-color      plain console output
 PotatoHound.exe --force-color   color even when redirected (C2)
 PotatoHound.exe --vectors A,B  vector assessment details (only listed vectors)
+PotatoHound.exe --verbose       show the full 19-vector matrix
 PotatoHound.exe -v              list all checkable vectors
 PotatoHound.exe -h              help
 ```
+
+By default the report ends with the red `>> [+] VULNERABILITY (n ...)` shortlist — exploitable vectors sorted most severe first (`VULNERABLE` → `LIKELY` → `POSSIBLE`, then confidence descending). The full 19-vector matrix with all NOT_VULNERABLE rows is available via `--verbose`.
 
 `--vectors` names are **case-insensitive and substring-tolerant**: `--vectors godpOtato`, `--vectors spoofer,dcom,efs` all work (partial names resolve to every matching check, e.g. `dcom` → both DCOMPotato modes). Unknown names are warned and ignored: `[!] Unknown vector 'xyz' - ignored (see -v for the list)`.
 
@@ -66,8 +69,11 @@ PotatoHound.exe -h              help
 ### Examples
 
 ```
-# minimal output for C2: only the matrix
+# default: report + VULNERABILITY shortlist (most severe first)
 PotatoHound.exe --no-color
+
+# full 19-vector matrix (incl. NOT_VULNERABLE rows)
+PotatoHound.exe --no-color --verbose
 
 # deep-dive on specific vectors (case-insensitive, partial names OK; also prints users you can potato from)
 PotatoHound.exe --vectors godpotato,sigma
@@ -125,23 +131,14 @@ No Visual Studio, no .NET Framework targeting packs, no NuGet restore of runtime
       [RUNNING] Spooler              as LocalSystem  | C:\Windows\System32\spoolsv.exe
       ...
 ----------------------------------------------------------------
-[6] MATRIX: vector fitness for THIS context
-    [VECTOR                            ] STATUS           CONF   KEY REQUIREMENT
-    ----------------------------------   ---------------  ----   ----------------------------------------
-    [PrintSpoofer                  ] NOT_VULNERABLE  2/10   Spooler + Imp present               [-  -]
-    [GodPotato                     ] NOT_VULNERABLE  5/10   build 9200..26099 + Imp present +~  [-  -]
-    ...
-    [LocalPotato (CVE-2023-21746)  ] VULNERABLE      8/10   NTLM + target; SMB patched from ~  [VULNERABILITY]
-    ...
-    ----------------------------------   ---------------  ----   ----------------------------------------
-
-    >> [+] VULNERABILITY (8 exploitable vector(s) for THIS context):
-       VULNERABILITY  LocalPotato (CVE-2023-21746)     VULNERABLE   8/10
-       VULNERABILITY  RemotePotato0                    LIKELY       6/10
-       VULNERABILITY  RogueWinRM                       POSSIBLE     5/10
-       ...
+>> [+] VULNERABILITY (8 exploitable vector(s) for THIS context):
+   VULNERABILITY  LocalPotato (CVE-2023-21746)     VULNERABLE   8/10
+   VULNERABILITY  RemotePotato0                    LIKELY       6/10
+   VULNERABILITY  RogueWinRM                       POSSIBLE     5/10
+   VULNERABILITY  DCOMPotato (PrinterNotify)       POSSIBLE     4/10
+   ...
 ```
-Every vector that can plausibly exploit into SYSTEM from the current context is tagged `[VULNERABILITY]` in the matrix (bold red) and repeated in the closing `>> [+] VULNERABILITY (n ...)` block — grep for `VULNERABILITY` to collect the shortlist.
+With `--verbose` the full matrix is shown before the shortlist — every exploitable row tagged `[VULNERABILITY]` (bold red), all NOT_VULNERABLE rows included. The shortlist is always sorted most severe first; grep for `VULNERABILITY` to collect it.
 
 ## Patch cutoffs (when a vector is cut off)
 
