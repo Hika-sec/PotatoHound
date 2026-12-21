@@ -19,13 +19,15 @@
 |--------|-----------|
 | PrintSpoofer | Spooler RPC - hijack `SetPrinterDefaults`, run as SYSTEM |
 | GodPotato | DCOM activation via RPCSS OXID flaw |
-| JuicyPotatoNG / RottenPotatoNG | DCOM LocalActivation on vulnerable CLSIDs |
+| JuicyPotatoNG | DCOM LocalActivation on vulnerable CLSIDs (brute-force CLSID mode) |
+| RottenPotatoNG | DCOM LocalActivation on the BITS CLSID + local RPC relay |
 | RoguePotato | Rogue OXID resolver on redirected port 135 |
 | LocalPotato (CVE-2023-21746) | NTLM local reflection via Print Notify / LSA |
 | SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcEncryptFileSrv` — bypass of the CVE-2021-36942 `EfsRpcOpenFileRaw` fix |
 | SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
 | BadPotato | Spooler MS-RPWN + token duplication (`Imp`+`Apt` enabled) |
-| DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
+| DCOMPotato (PrinterNotify) | Print Notify DCOM object via MS-RPWN (needs running Spooler) |
+| DCOMPotato (McpManagement) | McpManagementService DCOM activation (needs running service) |
 | CoercedPotato | Coerce SYSTEM into RPCing your listener (MS-EFSR / MS-RPWN) |
 | SigmaPotato | DCOM activation via ORCB hook + OLE32 unmarshal (no CLSID required) |
 | HotPotato | Srv2008..Win10 1607 CRL/WPAD CIFS relay |
