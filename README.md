@@ -21,6 +21,52 @@ Collection of Windows privilege escalation potato exploits.
 | 15 | GhostPotato | Python (arch-independent) | Windows 7-10 | Python 3 | Python 3.x | https://github.com/Ridter/GhostPotato |
 | 16 | GenericPotato | x86/x64 | Windows 7-11 / Server 2008-2022 | C# (MSBuild) | .NET Framework v4.5, ToolsVersion 15.0 | https://github.com/micahvandeusen/GenericPotato |
 | 17 | CoercedPotato | x64 | Windows 10 / Server 2016+ | C++ (MSVC) | PlatformToolset v143, WinTarget 10.0 | https://github.com/Prepouce/CoercedPotato |
+| 18 | PotatoHound | x86/x64 (AnyCPU) | Windows 7-11 / Server 2008-2022 | C# (dotnet SDK / MSBuild) | .NET Framework v4.8 | [./potatohound](./potatohound) |
+
+## PotatoHound - Potato LPE Recon Scanner
+
+[./potatohound](./potatohound) is not a single exploit but an evidence-based **recon/audit scanner** for the whole potato class: run it once (no elevation, no UAC prompts, read-only) and it tells you which potatoes from this collection are viable on the target and from which context.
+
+- **No dependencies**, .NET Framework 4.8, C2-friendly: `execute-assembly PotatoHound.exe --json --force-color`
+- Token privilege analysis via direct P/Invoke (no `whoami` parsing)
+- OS build/edition/arch, security policies (UAC, LSA PPL, CredGuard, AppLocker, Device Guard, NTLM)
+- Service analysis: status, account, image path, unquoted paths, writable images
+- Finds logged-in users holding `SeImpersonate` / `SeAssignPrimaryToken` (live token scan + default policy) - the contexts from which a potato lands in SYSTEM
+- Each finding: status (`VULNERABLE`/`LIKELY`/`POSSIBLE`/`NOT_VULNERABLE`/`INFO`), confidence 0-10, evidence, tool reference, mitigation
+- Exit code = number of `VULNERABLE`/`LIKELY` findings (C2 scripting)
+
+### Covered vectors (audited)
+
+| Vector | Mechanism |
+|--------|-----------|
+| PrintSpoofer | Spooler RPC - hijack `SetPrinterDefaults`, run as SYSTEM |
+| GodPotato | DCOM activation via RPCSS OXID flaw |
+| JuicyPotatoNG / RottenPotatoNG | DCOM LocalActivation on vulnerable CLSIDs |
+| RoguePotato | Rogue OXID resolver on redirected port 135 |
+| LocalPotato (CVE-2023-21746) | NTLM local reflection via Print Notify / LSA |
+| SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcOpenFileRaw` (CVE-2023-21699) |
+| SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
+| BadPotato | Spooler MS-RPWN + LSA RPC |
+| DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
+| CoercedPotato | Coerce SYSTEM into RPCing your listener (EFS/ALPC/RPWN/SRVSVC) |
+| SigmaPotato | DCOM activation + OLE32 unmarshal, CLSID based |
+| HotPotato | Win10 1507/1607 CRL/WPAD CIFS relay |
+| RemotePotato0 | Cross-session rogue OXID bridging |
+| GenericPotato | Generic DCOM activation harness |
+| RogueWinRM | Hijack port 5985, crafted certificate |
+| Rasman (CVE-2020-13374) | RemoteAccess named pipe write access |
+| CertPotato | AD CS ESC1/ESC8 + PKINIT (domain) |
+
+```
+PotatoHound.exe                 full report to console
+PotatoHound.exe --json          print JSON to stdout
+PotatoHound.exe --out <path>    save report to path
+PotatoHound.exe --vectors A,B  vector assessment details (only listed vectors)
+PotatoHound.exe -v              list all checkable vectors
+PotatoHound.exe -h              help
+```
+
+Build: `dotnet build -c Release` (any modern .NET SDK) - no Visual Studio or targeting packs required.
 
 ## Precompiled Binaries
 

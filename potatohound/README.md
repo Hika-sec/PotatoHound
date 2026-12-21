@@ -1,0 +1,134 @@
+# PotatoHound
+
+Red team recon scanner for the Windows "Potato" family of LPEs — local privilege escalation to `NT AUTHORITY\SYSTEM`.
+
+Single-file C# / .NET Framework 4.8, **no dependencies**, runs **without UAC / elevation** (read-only scanner, no prompts, no files written by default).
+
+Re-implementation of `SeImpersonateAuditor.ps1` — checks are built from the actual exploit mechanisms of each potato, not from generic keyword checks.
+
+## What it checks
+
+- **Current token** — privileges via direct P/Invoke (`OpenProcessToken` + `TokenPrivileges`), integrity level, admin membership
+- **System** — OS edition / build / architecture, install date, domain/DC, AV/EDR, AMSI, hotfixes
+- **Security policies** — UAC, LSA PPL, Credential Guard, AppLocker, Device Guard, NTLM sending, PowerShell policy
+- **Services** — status / account / image path for the key potato-relevant services, unquoted paths, writable images, custom service accounts
+- **Logged-in users** that hold `SeImpersonate` / `SeAssignPrimaryToken` (live token scan + default policy) — contexts from which a potato lands you in SYSTEM
+
+### Vectors (17+)
+
+| Vector | Mechanism |
+|---|---|
+| PrintSpoofer | Spooler RPC — hijack `SetPrinterDefaults`, run as SYSTEM |
+| GodPotato | DCOM activation via RPCSS OXID flaw |
+| JuicyPotatoNG / RottenPotatoNG | DCOM LocalActivation on vulnerable CLSIDs |
+| RoguePotato | Rogue OXID resolver on redirected port 135 |
+| LocalPotato (CVE-2023-21746) | NTLM local reflection via Print Notify / LSA |
+| SharpEfsPotato / EfsPotato | EFS RPC `EfsRpcOpenFileRaw` (CVE-2023-21699) |
+| SweetPotato | Multi-mode: DCOM / WinRM / EfsRpc / Spooler |
+| BadPotato | Spooler MS-RPWN + LSA RPC |
+| DCOMPotato (PrinterNotify / McpManagement) | MS-RPWN / McpManagement DCOM activation |
+| CoercedPotato | Coerce SYSTEM into RPCing your listener (EFS/ALPC/RPWN/SRVSVC) |
+| SigmaPotato | DCOM activation + OLE32 unmarshal, CLSID based |
+| HotPotato | Win10 1507/1607 CRL/WPAD CIFS relay |
+| RemotePotato0 | Cross-session rogue OXID bridging |
+| GenericPotato | Generic DCOM activation harness |
+| RogueWinRM | Hijack port 5985, crafted certificate |
+| Rasman (CVE-2020-13374) | RemoteAccess named pipe write access |
+| CertPotato | AD CS ESC1/ESC8 + PKINIT (domain) |
+
+Each finding carries: status (`VULNERABLE` / `LIKELY` / `POSSIBLE` / `NOT_VULNERABLE` / `INFO`), confidence 0–10, evidence lines, tool reference and mitigation.
+
+## Usage
+
+```
+PotatoHound.exe                 full report to console
+PotatoHound.exe --json          print JSON to stdout
+PotatoHound.exe --out <path>    save report to path (not written by default)
+PotatoHound.exe --quiet         no console output
+PotatoHound.exe --no-color      plain console output
+PotatoHound.exe --force-color   color even when redirected (C2)
+PotatoHound.exe --vectors A,B  vector assessment details (only listed vectors)
+PotatoHound.exe -v              list all checkable vectors
+PotatoHound.exe -h              help
+```
+
+### Exit code (for C2 scripting)
+
+`0` = no `VULNERABLE`/`LIKELY` findings, `N` = their count, `2` = fatal error.
+
+### Examples
+
+```
+# minimal output for C2: only the matrix
+PotatoHound.exe --no-color
+
+# deep-dive on specific vectors (also prints users you can potato from)
+PotatoHound.exe --vectors GodPotato,SigmaPotato
+
+# machine-readable
+PotatoHound.exe --json
+```
+
+## C2 (Cobalt Strike `execute-assembly`)
+
+The tool is a plain managed .NET 4.8 assembly with no native dependencies — it runs in-memory inside the C2 backend process:
+
+```
+execute-assembly <path>\PotatoHound.exe --json --force-color
+```
+
+Output goes to the agent's stdout; no process, no file, no prompts are created on the target.
+
+## Building
+
+Requires the .NET SDK (any modern SDK builds net48 via the bundled reference assemblies):
+
+```
+dotnet build -c Release
+# -> bin\Release\PotatoHound.exe
+```
+
+No Visual Studio, no .NET Framework targeting packs, no NuGet restore of runtime packages needed on the target machine.
+
+## Sample output (abridged)
+
+```
+================================================================
+[1] SYSTEM
+    OS..................... Windows 10 Pro
+    Build.................. 19045  (v6.3.19045)
+    ...
+[2] SECURITY POLICIES
+    UAC.................... Enabled
+    LSA PPL................ Disabled
+    ...
+[3] CURRENT CONTEXT
+    User................... DESKTOP-XXX\User
+    Integrity.............. Low
+    Elevated............... no    AppContainer: no
+    Local admin............ yes (S-1-5-32-544)
+    Enabled privileges..... (none)
+----------------------------------------------------------------
+[4] LOGGED-IN USERS THAT CAN POTATO INTO SYSTEM
+    DESKTOP-XXX\User                (default policy)
+----------------------------------------------------------------
+[5] SERVICES
+    Total: 295  (running: 115)
+    Key potato-relevant services:
+      [RUNNING] Spooler              as LocalSystem  | C:\Windows\System32\spoolsv.exe
+      ...
+----------------------------------------------------------------
+[6] MATRIX: vector fitness for THIS context
+    [VECTOR                            ] STATUS           CONF   KEY REQUIREMENT
+    ----------------------------------   ---------------  ----   ----------------------------------------
+    [PrintSpoofer                  ] POSSIBLE        3/10   Spooler + Imp/Apt                    [FIT]
+    [GodPotato                     ] POSSIBLE        2/10   build 1809..24H2- + Imp + RpcSs      [FIT]
+    ...
+    ----------------------------------   ---------------  ----   ----------------------------------------
+```
+
+## Notes
+
+- Findings are **potential**, not proven — always verify in a controlled environment.
+- The scanner opens process tokens with `PROCESS_QUERY_INFORMATION`; processes it cannot open simply yield no live evidence (policy-based rows are marked `(default policy)`).
+- 32-bit host process (e.g. a 32-bit C2 backend): tokens of 64-bit processes cannot be inspected — live-verified rows will be sparse.
